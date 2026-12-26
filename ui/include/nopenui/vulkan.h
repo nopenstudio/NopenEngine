@@ -1,0 +1,40 @@
+#ifndef NOPENUI_VULKAN_H
+#define NOPENUI_VULKAN_H
+
+#include <vulkan/vulkan.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct nui_vk nui_vk;
+typedef struct {
+    void *user;
+    uint32_t extension_count;
+    const char *const *extensions;
+    /* The returned surface transfers to NopenUI on success. */
+    VkResult (*surface)(void *, VkInstance, VkSurfaceKHR *);
+    /* Use VK_FALSE for hardware acceptance runs. */
+    VkBool32 allow_software;
+} nui_vk_host;
+
+typedef struct {
+    float position[2], color[4], center_offset[2], half_size[2], radius, border_width;
+} nui_vk_vertex;
+
+/* The host is borrowed until create returns. The platform window must outlive
+ * the renderer. Renderer calls are serialized on the UI thread. */
+VkResult nui_vk_create(const nui_vk_host *host, nui_vk **out);
+void nui_vk_destroy(nui_vk *renderer);
+const VkPhysicalDeviceProperties *nui_vk_device(const nui_vk *renderer);
+void nui_vk_resize(nui_vk *renderer);
+/* width and height describe the pixel coordinate space of vertices.
+ * VK_NOT_READY means retry with current window metrics. Any negative result
+ * ends this renderer's frame loop. Destroy before reopening the surface/device. */
+VkResult nui_vk_draw(nui_vk *renderer, uint32_t width, uint32_t height,
+                     const nui_vk_vertex *vertices, uint32_t count);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

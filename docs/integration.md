@@ -1,0 +1,46 @@
+# NopenUI entegrasyonu
+
+## Mimari dayanak
+
+Nopen Engine ve Nopen Runtime, Magma Environments katmanında çalışır. Nopenium kabuğundaki uygulama normal kullanıcı yetkileriyle çalışır. GPU kullanımı, yüzey ve giriş izinlerini sağlayan host ile işletim sistemi tarafından sınırlandırılır. NopenUI süreç başına bir UI bağlamı kullanır ve Magma Core'a merkezi çizim veya girdi çağrısı eklemez. [NOS-ARCH-001 R1](https://github.com/nopenstudio/nopenos/blob/eb3f2a7c90778d7c726a5cf889181730d18b81e3/docs/architecture/NOS-ARCH-001.md) · [NOS-ARCH-002 R2](https://github.com/nopenstudio/nopenos/blob/eb3f2a7c90778d7c726a5cf889181730d18b81e3/docs/architecture/NOS-ARCH-002.md)
+
+NopenOS API v1 ve v2'nin bağlam, sahiplik, kapalı varsayılan host yetkileri ve süreç içi Runtime kaydı sözleşmeleri incelendi. NopenUI kendi bağlamını oluşturur. Dosya, aygıt, ağ, politika ve sistem hizmetleri entegrasyonu host uygulamanın sorumluluğundadır. [API v1 başlığı](https://github.com/nopenstudio/nopenos/blob/eb3f2a7c90778d7c726a5cf889181730d18b81e3/api/v1/include/nopen_os_api1.h) · [API v2 başlığı](https://github.com/nopenstudio/nopenos/blob/eb3f2a7c90778d7c726a5cf889181730d18b81e3/api/v2/include/nopen_os_api2.h) · [NOS-API-001](https://github.com/nopenstudio/nopenos/blob/eb3f2a7c90778d7c726a5cf889181730d18b81e3/docs/architecture/NOS-API-001.md)
+
+## Kütüphaneler ve sahiplik
+
+| Hedef | Arayüz | Sorumluluk |
+| --- | --- | --- |
+| `libnopenui.a`, `libnopenui.so.1` | `nopenui/ui.h` | ABI 1, kontrol ağacı, layout, tema, olaylar ve çizim verisi |
+| `libnopenui_vulkan.a` | `nopenui/vulkan.h` | Vulkan WSI yüzeyi, swapchain, pipeline, komutlar ve vertex belleği |
+| `libnopenui_script.a` | `nopenui/script.h` | ABI 1.1 Runtime embedding, NPM2 ve izinli UI bağları |
+| `nopenium-preview` | SDL2 + FreeType 2 | Host penceresi, DPI, giriş çevirisi ve glif rasterizasyonu |
+
+`nui_create(NUI_ABI_VERSION, ...)` ABI uyumluluğunu denetler. Bağlam opaktır ve oluşturulduğu UI iş parçacığında kullanılır. Kontrol tanıtıcıları bağlama ait 64 bit sayısal kimliklerdir. Dizi yuvası ve tekrar kullanılmayan kimlik birlikte denetlenir. Kontrolü silmek alt ağacı da siler ve eski tanıtıcılarını geçersiz kılar. Nesne ve tamamlanmamış giriş durumu bağlam kapanışında bırakılır.
+
+Yerleşim DIP birimindedir. Host, piksel boyutu ve ölçeği `nui_resize` ile iletir. Panel çocuklarını aynı içerik alanında katmanlar. Stack yön, aralık ve büyüme ağırlığı kullanır. Grid'in satır ve sütunları içerikten ölçülür ve kalan alanı paylaşır. `nui_visit` sıralı sınır, kırpma, stil ve metin verisini ödünç verir. Grafik gerektirmeyen çağıranlar yerleşik yaklaşık metin ölçüsünü kullanabilir. Önizleme gerçek glif ölçümünü FreeType ile yapar.
+
+Host fare ve klavyeyi `nui_dispatch` ile iletir. Odak ve tıklama olayları sırayla `nui_poll` üzerinden tüketilir. TextBox tek satırda UTF-8 ekleme, Unicode skaleriyle silme ve imleç gezdirme, IME ön düzenleme ve kesinleşmiş giriş sağlar. Karmaşık yazı şekillendirme, iki yönlü düzen, grapheme kümesi düzenleme ve gelişmiş IME seçim aralıkları ileriki kapsamdır.
+
+## Vulkan ve host sınırı
+
+Host Vulkan instance uzantıları ile `nui_vk_host.surface` yüzey oluşturma callback'ini sağlar. Arka uç grafik ve sunumu birlikte destekleyen bir kuyruk ailesi seçer. Cihaz tipi için ayrık ve entegre GPU'lara öncelik verir. `--hardware` ile CPU ve sanal cihazlar elenir. WSI biçimi ve swapchain her yüzeye göre oluşturulur. Font katmanı glif kapsamasını üretir. Vulkan, panel, kenarlık ve glif geometrisini tek çizimle işler.
+
+Yeniden çizim, UI sürümü değiştiğinde veya host yüzeyi yeniden sunum istediğinde yapılır. Önizleme tek uçuşta kare kullanır. Kare fence'i tamamlanmadan vertex belleği yeniden yazılmaz. Sunum semaforu swapchain görüntüsü başına tutulur. Boyut değişiminde swapchain yenilenir. Küçültülen sıfır boyutlu yüzey atlanır. Yüzey veya cihaz kaybında önizleme arka ucu kapatıp aynı UI bağlamıyla bir kez yeniden açar. Tekrarlanan hata işletim sistemine başarısız çıkış olarak döner.
+
+SDL2 yalnız önizleme host'unda yer alır. Linux'ta SDL'nin X11 veya Wayland kullanması geliştirme penceresinin bir özelliğidir. Nopenium'un gelecekteki yerel host'u, kendi yüzey ve girdi sözleşmesini bu sınırdan bağlayabilir. Bu sürümün kapsamı UI istemcisi ve Vulkan çizim arka ucudur. Nopenium yerel görüntü protokolünün tanımlanması ve uygulanması açık mimari karardır.
+
+## NopenScript ABI 1.1
+
+Köprü `nopen_embed_register_native` ve `nopen_native_host_data` arayüzlerini kullanır. `ui/src/manifest.py`, `nopen.ui.npm2` ve aynı fiil tablosunun C bildirimini üretir. Resmî derleyici `--native-manifest` ve `--native-import` seçenekleriyle gerçek `.app` üretir. [NS-004 ABI 1.1 §6](https://github.com/nopenstudio/NopenScript/blob/b9e8a447a0871559ac4b7f6bdb59d6b2d75f1495/Specifications/NS-004-ABI-v1.1.md#6-c-native-abi-11) · [Embedding başlığı](https://github.com/nopenstudio/NopenScript/blob/b9e8a447a0871559ac4b7f6bdb59d6b2d75f1495/Runtime/include/nopen_embed.h) · [Native host bağlamı](https://github.com/nopenstudio/NopenScript/blob/b9e8a447a0871559ac4b7f6bdb59d6b2d75f1495/Runtime/include/nopen_native_context.h)
+
+`nui_script_binding` bir olay türünü ve kaynak kontrolü bir `.app` dosyasına bağlar. Olayın türü ve kaynağı eşleşince host, UI iş parçacığında Runtime'ı çalıştırır. Her bağ kendi VM çalışma limitleri ve kalıcı 64 bit durum yuvasıyla başlar. Metin ve tema güncellemeleri başarıyla tamamlanan Runtime çağrısından sonra uygulanır. Script'e yalnızca aşağıdaki fiiller ve değerleri görünür.
+
+| Fiil | NPM2 sembolü | Bağ |
+| --- | --- | --- |
+| UI.Olay | `olay` | Olay türü, `Tam Sayı` |
+| UI.Girdi | `girdi` | Host'un seçtiği kontrolün metni |
+| UI.MetinYaz | `metinyaz` | Host'un seçtiği kontrolün metnini günceller |
+| UI.Tema, UI.TemaYaz | `tema`, `temayaz` | Tema izniyle 0 karanlık, 1 aydınlık |
+| UI.Durum, UI.DurumYaz | `durum`, `durumyaz` | Durum izniyle bağa özel `Tam Sayı` |
+
+Önizlemede örnek bir NopenScript olay zinciri fare tıklaması, `NUI_CLICK`, gömülü Runtime, `nopen.ui` çağrısı, tema veya metin güncellemesi ve Vulkan sunumundan oluşur. `examples/preview/theme.ns` ve `examples/preview/launch.ns` bu zinciri kullanır. VM'ye Vulkan kaynağı, yerel bellek adresi veya yeni sistem yetkisi verilmez.

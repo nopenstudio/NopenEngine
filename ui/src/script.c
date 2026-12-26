@@ -1,0 +1,220 @@
+#include "nopenui/script.h"
+#include "utf8.h"
+
+#include "napp_native.h"
+#include "nopen_embed.h"
+#include "nopen_native_context.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct nui_script {
+    nui_context *ui;
+    nui_script_binding binding;
+    nopen_runtime_t *runtime;
+    uint64_t state_bits, pending_state_bits;
+    nui_theme pending_theme;
+    uint32_t text_dirty, theme_dirty, pending_bytes;
+    char pending_text[NUI_TEXT_LIMIT + 1u];
+    char error[512];
+};
+
+static np_status emit_int(np_context *ctx, const np_api_v1 *api, uint64_t bits)
+{
+    np_token value;
+    np_status status = api->scalar(ctx, NP_TAG_INT, bits, &value);
+    return status == NP_OK ? api->emit(ctx, value) : status;
+}
+
+static np_status read_int(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call, uint64_t *bits)
+{
+    uint32_t tag;
+    np_status status = api->inspect(ctx, call->explicit_args[0], &tag, bits);
+    if (status != NP_OK)
+        return status;
+    return tag == NP_TAG_INT ? NP_OK : NP_E_TYPE;
+}
+
+static np_status NP_CALL read_event(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    (void)call;
+    nui_script *script = nopen_native_host_data(ctx);
+    return script ? emit_int(ctx, api, script->binding.event) : NP_E_CONTEXT;
+}
+
+static np_status NP_CALL read_state(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    (void)call;
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !(script->binding.permissions & NUI_SCRIPT_STATE))
+        return NP_E_PERMISSION;
+    return emit_int(ctx, api, script->pending_state_bits);
+}
+
+static np_status NP_CALL write_state(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !(script->binding.permissions & NUI_SCRIPT_STATE))
+        return NP_E_PERMISSION;
+    return read_int(ctx, api, call, &script->pending_state_bits);
+}
+
+static np_status NP_CALL read_theme(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    (void)call;
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !(script->binding.permissions & NUI_SCRIPT_THEME))
+        return NP_E_PERMISSION;
+    return emit_int(ctx, api, script->pending_theme);
+}
+
+static np_status NP_CALL write_theme(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !(script->binding.permissions & NUI_SCRIPT_THEME))
+        return NP_E_PERMISSION;
+    uint64_t bits;
+    np_status status = read_int(ctx, api, call, &bits);
+    if (status != NP_OK)
+        return status;
+    if (bits > NUI_LIGHT)
+        return NP_E_RANGE;
+    script->pending_theme = (nui_theme)bits;
+    script->theme_dirty = 1;
+    return NP_OK;
+}
+
+static np_status NP_CALL read_text(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    (void)call;
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !script->binding.read_text)
+        return NP_E_PERMISSION;
+    char text[NUI_TEXT_LIMIT + 1u];
+    uint32_t bytes;
+    if (script->text_dirty && script->binding.read_text == script->binding.write_text) {
+        bytes = script->pending_bytes;
+        memcpy(text, script->pending_text, bytes);
+    } else if (nui_get_text(script->ui, script->binding.read_text, text, sizeof(text), &bytes) != NUI_OK) {
+        return NP_E_NULL;
+    }
+    np_token value;
+    np_status status = api->make_text(ctx, (const uint8_t *)text, bytes, &value);
+    return status == NP_OK ? api->emit(ctx, value) : status;
+}
+
+static np_status NP_CALL write_text(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !script->binding.write_text)
+        return NP_E_PERMISSION;
+    const uint8_t *text;
+    uint64_t bytes;
+    np_status status = api->text(ctx, call->explicit_args[0], &text, &bytes);
+    if (status != NP_OK)
+        return status;
+    if (bytes > NUI_TEXT_LIMIT)
+        return NP_E_RESOURCE;
+    if (!nui_utf8_line((const char *)text, (uint32_t)bytes))
+        return NP_E_RANGE;
+    if (bytes)
+        memcpy(script->pending_text, text, (size_t)bytes);
+    script->pending_bytes = (uint32_t)bytes;
+    script->text_dirty = 1;
+    return NP_OK;
+}
+
+#include "ui_manifest.h"
+
+static const np_module_v1 module = {
+    sizeof(np_module_v1), 1, 1, sizeof(exports) / sizeof(exports[0]),
+    manifest, sizeof(manifest), exports
+};
+
+static nui_status valid_text_handle(nui_context *ui, nui_handle handle)
+{
+    uint32_t bytes;
+    if (!handle)
+        return NUI_OK;
+    nui_status status = nui_get_text(ui, handle, NULL, 0, &bytes);
+    return status == NUI_SMALL_BUFFER ? NUI_OK : status;
+}
+
+nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, const char *app_path,
+                           nui_script **out, char *diagnostic, uint32_t capacity)
+{
+    if (!ui || !binding || !app_path || !out || (capacity && !diagnostic) ||
+        binding->event < NUI_CLICK || binding->event > NUI_FOCUS_OUT ||
+        (binding->permissions & ~(NUI_SCRIPT_THEME | NUI_SCRIPT_STATE)))
+        return NUI_INVALID;
+    nui_rect bounds;
+    nui_status status = nui_bounds(ui, binding->source, &bounds);
+    if (status == NUI_OK)
+        status = valid_text_handle(ui, binding->read_text);
+    if (status == NUI_OK)
+        status = valid_text_handle(ui, binding->write_text);
+    if (status != NUI_OK)
+        return status;
+    nui_script *script = calloc(1, sizeof(*script));
+    if (!script)
+        return NUI_NOMEM;
+    script->ui = ui;
+    script->binding = *binding;
+    script->runtime = nopen_embed_create(NULL);
+    if (!script->runtime) {
+        nui_script_close(script);
+        return NUI_NOMEM;
+    }
+    nopen_embed_set_limits(script->runtime, 10000, 2u * 1024 * 1024, 64);
+    if (!nopen_embed_register_native(script->runtime, "nopen.ui", &module, script) ||
+        !nopen_embed_load_app_file(script->runtime, app_path)) {
+        if (capacity)
+            snprintf(diagnostic, capacity, "%s", nopen_embed_last_error(script->runtime));
+        nui_script_close(script);
+        return NUI_RUNTIME_ERROR;
+    }
+    *out = script;
+    return NUI_OK;
+}
+
+void nui_script_close(nui_script *script)
+{
+    if (script) {
+        nopen_embed_destroy(script->runtime);
+        free(script);
+    }
+}
+
+nui_status nui_script_dispatch(nui_script *script, const nui_event *event)
+{
+    if (!script || !event)
+        return NUI_INVALID;
+    if (event->kind != script->binding.event || event->source != script->binding.source)
+        return NUI_EMPTY;
+    nui_rect bounds;
+    nui_status status = nui_bounds(script->ui, event->source, &bounds);
+    if (status != NUI_OK)
+        return status;
+    script->text_dirty = script->theme_dirty = 0;
+    script->pending_state_bits = script->state_bits;
+    script->pending_theme = nui_get_theme(script->ui);
+    script->error[0] = 0;
+    if (!nopen_embed_run(script->runtime, NULL)) {
+        snprintf(script->error, sizeof(script->error), "%s", nopen_embed_last_error(script->runtime));
+        return NUI_RUNTIME_ERROR;
+    }
+    if (script->text_dirty) {
+        status = nui_set_text(script->ui, script->binding.write_text, script->pending_text, script->pending_bytes);
+        if (status != NUI_OK) {
+            snprintf(script->error, sizeof(script->error), "NopenUI write failed (%u)", status);
+            return status;
+        }
+    }
+    if (script->theme_dirty)
+        nui_set_theme(script->ui, script->pending_theme);
+    script->state_bits = script->pending_state_bits;
+    return NUI_OK;
+}
+
+const char *nui_script_error(const nui_script *script) { return script ? script->error : ""; }
