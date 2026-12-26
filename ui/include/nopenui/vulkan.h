@@ -40,6 +40,22 @@ VkResult nui_vk_create_offscreen(VkBool32 allow_software, nui_vk **out);
 VkResult nui_vk_readback(nui_vk *, uint32_t width, uint32_t height,
                         const nui_vk_vertex *, uint32_t count, const void **pixels);
 
+/* Version 1 analytic primitive batch. box/rounded boxes are x,y,w,h in
+ * pixels; clip uses left,top,right,bottom. Negative radii[0] selects a hard
+ * coverage quad (e.g. a glyph span). Zero width disables a rounded clip. */
+typedef struct {
+    float box[4], clip[4], radii[4], top[4], bottom[4], border[4];
+    float effect[4]; /* border width, top shine, Gaussian sigma, shadow opacity */
+    float round_box1[4], round_radii1[4], round_box2[4], round_radii2[4];
+} nui_vk_shape_v1;
+
+/* Latest WSI CPU upload and command-recording time, excluding acquire/present wait. */
+uint64_t nui_vk_encode_ns(const nui_vk *);
+VkResult nui_vk_draw_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
+                              const nui_vk_shape_v1 *, uint32_t count);
+VkResult nui_vk_read_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
+                              const nui_vk_shape_v1 *, uint32_t count, const void **pixels);
+
 #ifdef __cplusplus
 }
 #endif

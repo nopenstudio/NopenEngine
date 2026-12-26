@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define NUI_VERTEX_LIMIT 2000000u
 
@@ -48,8 +49,9 @@ struct nui_vk {
     vertex_buffer vertices, readback;
     VkImage offscreen_image;
     VkDeviceMemory offscreen_memory;
-    int offscreen;
+    int offscreen, shapes;
     uint32_t width, height;
+    uint64_t encode_ns;
     int recreate;
 };
 
@@ -402,13 +404,14 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
     VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
     VkShaderModuleCreateInfo shader = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(nui_vert_spv), .pCode = nui_vert_spv
+        .codeSize = vk->shapes ? sizeof(nui_shape_vert_spv) : sizeof(nui_vert_spv),
+        .pCode = vk->shapes ? nui_shape_vert_spv : nui_vert_spv
     };
     VkResult status = vkCreateShaderModule(vk->device, &shader, NULL, &vert);
     if (status != VK_SUCCESS)
         return status;
-    shader.codeSize = sizeof(nui_frag_spv);
-    shader.pCode = nui_frag_spv;
+    shader.codeSize = vk->shapes ? sizeof(nui_shape_frag_spv) : sizeof(nui_frag_spv);
+    shader.pCode = vk->shapes ? nui_shape_frag_spv : nui_frag_spv;
     status = vkCreateShaderModule(vk->device, &shader, NULL, &frag);
     if (status != VK_SUCCESS) {
         vkDestroyShaderModule(vk->device, vert, NULL);
@@ -420,7 +423,10 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
          .module = frag, .pName = "main"}
     };
-    VkVertexInputBindingDescription binding = {.stride = sizeof(nui_vk_vertex)};
+    VkVertexInputBindingDescription binding = {
+        .stride = vk->shapes ? sizeof(nui_vk_shape_v1) : sizeof(nui_vk_vertex),
+        .inputRate = vk->shapes ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX
+    };
     VkVertexInputAttributeDescription attributes[] = {
         {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(nui_vk_vertex, position)},
         {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(nui_vk_vertex, color)},
@@ -428,10 +434,15 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
         {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(nui_vk_vertex, half_size)},
         {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(nui_vk_vertex, radius)}
     };
+    VkVertexInputAttributeDescription instance[11];
+    for (uint32_t i = 0; i < 11; ++i)
+        instance[i] = (VkVertexInputAttributeDescription){i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
+    _Static_assert(sizeof(nui_vk_shape_v1) == 11 * 16, "shape vertex ABI");
     VkPipelineVertexInputStateCreateInfo input = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
-        .vertexAttributeDescriptionCount = 5, .pVertexAttributeDescriptions = attributes
+        .vertexAttributeDescriptionCount = vk->shapes ? 11u : 5u,
+        .pVertexAttributeDescriptions = vk->shapes ? instance : attributes
     };
     VkPipelineInputAssemblyStateCreateInfo assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -632,9 +643,9 @@ static VkResult reserve_buffer(nui_vk *vk, vertex_buffer *target, VkDeviceSize b
     return VK_SUCCESS;
 }
 
-static VkResult upload_vertices(nui_vk *vk, const nui_vk_vertex *vertices, uint32_t count)
+static VkResult upload_vertices(nui_vk *vk, const void *vertices, uint32_t count)
 {
-    VkDeviceSize bytes = (VkDeviceSize)count * sizeof(*vertices);
+    VkDeviceSize bytes = (VkDeviceSize)count * (vk->shapes ? sizeof(nui_vk_shape_v1) : sizeof(nui_vk_vertex));
     if (bytes) {
         VkResult status = reserve_buffer(vk, &vk->vertices, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         if (status != VK_SUCCESS)
@@ -680,7 +691,7 @@ static VkResult record(nui_vk *vk, uint32_t image, uint32_t count)
         vkCmdSetScissor(vk->command, 0, 1, &scissor);
         vkCmdPushConstants(vk->command, vk->pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(params), &params);
         vkCmdBindVertexBuffers(vk->command, 0, 1, &vk->vertices.buffer, &offset);
-        vkCmdDraw(vk->command, count, 1, 0, 0);
+        vkCmdDraw(vk->command, vk->shapes ? 6 : count, vk->shapes ? count : 1, 0, 0);
     }
     vkCmdEndRenderPass(vk->command);
     if (vk->offscreen) {
@@ -702,9 +713,28 @@ static VkResult record(nui_vk *vk, uint32_t image, uint32_t count)
     return vkEndCommandBuffer(vk->command);
 }
 
-VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_vertex *vertices, uint32_t count)
+static uint64_t nanoseconds(void)
 {
-    if (!vk || vk->offscreen || (count && !vertices) || count > NUI_VERTEX_LIMIT || count % 3)
+    struct timespec now;
+    if (!timespec_get(&now, TIME_UTC))
+        return 0;
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
+
+static uint64_t elapsed(uint64_t start)
+{
+    uint64_t end = nanoseconds();
+    return end > start ? end - start : 0;
+}
+
+uint64_t nui_vk_encode_ns(const nui_vk *vk)
+{
+    return vk ? vk->encode_ns : 0;
+}
+
+static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *vertices, uint32_t count, int shapes)
+{
+    if (!vk || vk->offscreen || (count && !vertices) || count > NUI_VERTEX_LIMIT || (!shapes && count % 3))
         return VK_ERROR_INITIALIZATION_FAILED;
     if (!width || !height)
         return VK_NOT_READY;
@@ -713,6 +743,10 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
         return VK_NOT_READY;
     if (status != VK_SUCCESS)
         return status;
+    if (vk->shapes != shapes) {
+        vk->shapes = shapes;
+        vk->recreate = 1;
+    }
     if (vk->recreate || !vk->swap.chain || width != vk->width || height != vk->height) {
         status = create_swap(vk, width, height);
         if (status == VK_ERROR_OUT_OF_DATE_KHR)
@@ -720,7 +754,9 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
         if (status != VK_SUCCESS)
             return status;
     }
+    uint64_t started = nanoseconds();
     status = upload_vertices(vk, vertices, count);
+    vk->encode_ns = elapsed(started);
     if (status != VK_SUCCESS)
         return status;
     uint32_t image;
@@ -734,7 +770,9 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
     if (status != VK_SUCCESS && status != VK_SUBOPTIMAL_KHR)
         return status;
     int suboptimal = status == VK_SUBOPTIMAL_KHR;
+    started = nanoseconds();
     status = record(vk, image, count);
+    vk->encode_ns += elapsed(started);
     if (status != VK_SUCCESS)
         return status;
     status = vkResetFences(vk->device, 1, &vk->submitted);
@@ -763,6 +801,16 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
         return VK_NOT_READY;
     }
     return status;
+}
+
+VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_vertex *vertices, uint32_t count)
+{
+    return draw(vk, width, height, vertices, count, 0);
+}
+
+VkResult nui_vk_draw_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_shape_v1 *shapes, uint32_t count)
+{
+    return draw(vk, width, height, shapes, count, 1);
 }
 
 static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)
@@ -837,15 +885,16 @@ static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)
     return status;
 }
 
-VkResult nui_vk_readback(nui_vk *vk, uint32_t width, uint32_t height,
-                        const nui_vk_vertex *vertices, uint32_t count, const void **pixels)
+static VkResult readback(nui_vk *vk, uint32_t width, uint32_t height,
+                         const void *vertices, uint32_t count, const void **pixels, int shapes)
 {
-    if (!vk || !vk->offscreen || !pixels || (count && !vertices) || count > NUI_VERTEX_LIMIT || count % 3 ||
+    if (!vk || !vk->offscreen || !pixels || (count && !vertices) || count > NUI_VERTEX_LIMIT || (!shapes && count % 3) ||
         !width || !height || width > 4096 || height > 4096 || width > vk->properties.limits.maxImageDimension2D ||
         height > vk->properties.limits.maxImageDimension2D)
         return VK_ERROR_INITIALIZATION_FAILED;
     VkResult status;
-    if (width != vk->width || height != vk->height) {
+    if (width != vk->width || height != vk->height || vk->shapes != shapes) {
+        vk->shapes = shapes;
         status = create_offscreen(vk, width, height);
         if (status != VK_SUCCESS)
             return status;
@@ -869,4 +918,16 @@ VkResult nui_vk_readback(nui_vk *vk, uint32_t width, uint32_t height,
     if (status == VK_SUCCESS)
         *pixels = vk->readback.mapped;
     return status;
+}
+
+VkResult nui_vk_readback(nui_vk *vk, uint32_t width, uint32_t height,
+                        const nui_vk_vertex *vertices, uint32_t count, const void **pixels)
+{
+    return readback(vk, width, height, vertices, count, pixels, 0);
+}
+
+VkResult nui_vk_read_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height,
+                              const nui_vk_shape_v1 *shapes, uint32_t count, const void **pixels)
+{
+    return readback(vk, width, height, shapes, count, pixels, 1);
 }

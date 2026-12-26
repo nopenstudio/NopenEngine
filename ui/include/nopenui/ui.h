@@ -31,7 +31,8 @@ enum {
 };
 
 typedef uint32_t nui_kind;
-enum { NUI_PANEL = 1, NUI_STACK, NUI_GRID, NUI_TEXT, NUI_BUTTON, NUI_TEXTBOX };
+enum { NUI_PANEL = 1, NUI_STACK, NUI_GRID, NUI_TEXT, NUI_BUTTON, NUI_TEXTBOX, NUI_SWITCH, NUI_SLIDER, NUI_PROGRESS, NUI_TABS,
+       NUI_SCROLLVIEW, NUI_CARD, NUI_BADGE, NUI_FLEX, NUI_SPLIT };
 typedef uint32_t nui_theme;
 enum { NUI_DARK, NUI_LIGHT };
 enum { NUI_VERTICAL, NUI_HORIZONTAL };
@@ -75,7 +76,7 @@ typedef struct {
 } nui_input;
 
 typedef uint32_t nui_event_kind;
-enum { NUI_CLICK = 1, NUI_CHANGED, NUI_FOCUS_IN, NUI_FOCUS_OUT };
+enum { NUI_CLICK = 1, NUI_CHANGED, NUI_FOCUS_IN, NUI_FOCUS_OUT, NUI_VALUE_CHANGED };
 typedef struct { nui_event_kind kind; nui_handle source; } nui_event;
 
 /* Callback arguments are borrowed for the callback only. Callbacks cannot reenter

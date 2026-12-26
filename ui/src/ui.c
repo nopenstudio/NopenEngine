@@ -40,7 +40,20 @@ uint32_t nui_slot(const nui_context *ui, nui_handle handle)
 
 int nui_interactive(const nui_node *node)
 {
-    return node->kind == NUI_BUTTON || node->kind == NUI_TEXTBOX;
+    return !(node->modern.flags & NUI_DISABLED) &&
+           (node->kind == NUI_BUTTON || node->kind == NUI_TEXTBOX ||
+            node->kind == NUI_SWITCH || node->kind == NUI_SLIDER);
+}
+
+int nui_container(nui_kind kind)
+{
+    return (kind >= NUI_PANEL && kind <= NUI_GRID) || kind == NUI_TABS ||
+           kind == NUI_SCROLLVIEW || kind == NUI_CARD || kind == NUI_FLEX || kind == NUI_SPLIT;
+}
+
+int nui_textual(nui_kind kind)
+{
+    return kind == NUI_TEXT || kind == NUI_BUTTON || kind == NUI_TEXTBOX || kind == NUI_BADGE;
 }
 
 void nui_invalidate(nui_context *ui, uint32_t layout)
@@ -53,7 +66,7 @@ uint64_t nui_revision(const nui_context *ui) { return ui ? ui->revision : 0; }
 
 nui_status nui_node_create(nui_context *ui, nui_kind kind, nui_handle *out)
 {
-    if (!ui || !out || kind < NUI_PANEL || kind > NUI_TEXTBOX)
+    if (!ui || !out || kind < NUI_PANEL || kind > NUI_SPLIT)
         return NUI_INVALID;
     for (uint32_t slot = 1; slot < NUI_SLOTS; ++slot) {
         if (ui->nodes[slot].id)
@@ -90,6 +103,8 @@ static void destroy_tree(nui_context *ui, uint32_t index)
         ui->hover = 0;
     if (ui->capture == index)
         ui->capture = 0;
+    if (ui->drag_scroll == index)
+        ui->drag_scroll = ui->drag_started = 0;
     free(node->text);
     *node = (nui_node){0};
 }
@@ -102,6 +117,9 @@ nui_status nui_node_destroy(nui_context *ui, nui_handle handle)
     nui_node *node = &ui->nodes[index];
     if (node->parent) {
         nui_node *parent = &ui->nodes[node->parent];
+        --parent->child_count;
+        if (parent->kind == NUI_TABS && parent->value >= parent->child_count)
+            parent->value = parent->child_count ? (float)(parent->child_count - 1) : 0;
         if (node->prev)
             ui->nodes[node->prev].next = node->next;
         else
@@ -149,7 +167,10 @@ nui_status nui_append(nui_context *ui, nui_handle parent_handle, nui_handle chil
     if (!p || !c)
         return NUI_INVALID_HANDLE;
     nui_node *parent = &ui->nodes[p], *child = &ui->nodes[c];
-    if (parent->kind >= NUI_TEXT || child->parent || ui->root == c)
+    if (!nui_container(parent->kind) || child->parent || ui->root == c)
+        return NUI_INVALID;
+    if ((parent->kind == NUI_TABS && child->kind != NUI_BUTTON) ||
+        (parent->kind == NUI_SPLIT && parent->child_count >= 2))
         return NUI_INVALID;
     if (parent->kind == NUI_GRID &&
         (child->layout.row >= parent->layout.rows || child->layout.column >= parent->layout.columns))
@@ -169,6 +190,7 @@ nui_status nui_append(nui_context *ui, nui_handle parent_handle, nui_handle chil
     else
         parent->first = c;
     parent->last = c;
+    ++parent->child_count;
     nui_invalidate(ui, 1);
     return NUI_OK;
 }
@@ -254,7 +276,7 @@ nui_status nui_set_text(nui_context *ui, nui_handle handle, const char *text, ui
     if (!index)
         return NUI_INVALID_HANDLE;
     nui_node *node = &ui->nodes[index];
-    if (node->kind < NUI_TEXT)
+    if (!nui_textual(node->kind))
         return NUI_INVALID;
     if (bytes > NUI_TEXT_LIMIT)
         return NUI_LIMIT;
@@ -286,7 +308,7 @@ nui_status nui_get_text(nui_context *ui, nui_handle handle, char *buffer,
     if (!index)
         return NUI_INVALID_HANDLE;
     const nui_node *node = &ui->nodes[index];
-    if (node->kind < NUI_TEXT || !bytes || (!buffer && capacity))
+    if (!nui_textual(node->kind) || !bytes || (!buffer && capacity))
         return NUI_INVALID;
     *bytes = node->bytes;
     if (capacity <= node->bytes)

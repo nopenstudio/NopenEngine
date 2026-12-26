@@ -256,6 +256,14 @@ int main(int argc, char **argv)
 {
     if (argc != 3 || (strcmp(argv[2], "app") && strcmp(argv[2], "shell")))
         return 2;
+    /* Opt-in packages enable the modern SDL-free app. The standard image
+       continues to run the ABI 1 desktop acceptance application. */
+    if (!strcmp(argv[2], "app") && access(NUI_ASSETS "/show-dark.app", R_OK) == 0 &&
+        access("/bin/nopenium-showcase-npi", X_OK) == 0) {
+        execl("/bin/nopenium-showcase-npi", "nopenium-showcase-npi", argv[1], argv[2], (char *)NULL);
+        perror("nopenium-desktop: exec modern app");
+        return 1;
+    }
     char *end;
     errno = 0;
     long fd = strtol(argv[1], &end, 10);

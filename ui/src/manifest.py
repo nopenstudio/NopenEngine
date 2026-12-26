@@ -6,6 +6,9 @@ import sys
 
 PROVIDER = b"nopen.ui"
 VERBS = {
+    "bilesen": ("read_kind", ()),
+    "deger": ("read_value", ()),
+    "degeryaz": ("write_value", (1,)),
     "durum": ("read_state", ()),
     "durumyaz": ("write_state", (1,)),
     "girdi": ("read_text", ()),
