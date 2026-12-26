@@ -126,3 +126,28 @@ run: preview
 
 smoke: preview
 	"$(BUILD_DIR)/nopenium-preview" --smoke $(PREVIEW_ARGS) $(PREVIEW_APPS)
+
+NOPEN_OS ?= ../NopenOS
+NPI_HEADER := $(abspath $(NOPEN_OS))/include/nopenos/nopenium.h
+NPI_LIB ?= $(abspath $(NOPEN_OS))/build/libnopenium.a
+FT_CFLAGS = $(shell $(PKG_CONFIG) --cflags freetype2)
+FT_LIBS = $(shell $(PKG_CONFIG) --libs freetype2)
+
+.PHONY: native
+native: $(BUILD_DIR)/nopenium-desktop $(BUILD_DIR)/theme.app $(BUILD_DIR)/launch.app
+
+$(BUILD_DIR)/nopenium-desktop: examples/nopenium/desktop.c examples/preview/canvas.c examples/preview/canvas.h \
+		$(NPI_HEADER) $(NPI_LIB) $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
+		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
+	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
+		examples/nopenium/desktop.c examples/preview/canvas.c "$(NPI_LIB)" \
+		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
+		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
+		-Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
+
+.PHONY: test-readback
+$(BUILD_DIR)/test-readback: tests/readback.c ui/include/nopenui/vulkan.h $(BUILD_DIR)/libnopenui_vulkan.a
+	$(COMPILE) $(VULKAN_CFLAGS) "$<" "$(BUILD_DIR)/libnopenui_vulkan.a" $(APP_LINK) $(VULKAN_LIBS) -o "$@"
+
+test-readback: $(BUILD_DIR)/test-readback
+	"$<"

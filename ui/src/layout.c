@@ -242,7 +242,8 @@ void nui_update_layout(nui_context *ui)
     ui->layout_dirty = 0;
 }
 
-static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit, void *user)
+static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit,
+                  nui_paint_visitor_v2 visit_v2, void *user)
 {
     const nui_node *node = &ui->nodes[index];
     if (node->clip.width <= 0 || node->clip.height <= 0)
@@ -256,9 +257,16 @@ static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit
         .preedit_bytes = focused ? ui->preedit_bytes : 0,
         .focused = focused
     };
-    visit(user, &item);
+    if (visit_v2) {
+        uint32_t start = node->anchor < node->caret ? node->anchor : node->caret;
+        uint32_t end = node->anchor > node->caret ? node->anchor : node->caret;
+        nui_paint_item_v2 extended = {item, start, end};
+        visit_v2(user, &extended);
+    } else {
+        visit(user, &item);
+    }
     for (uint32_t child = node->first; child; child = ui->nodes[child].next)
-        paint(ui, child, visit, user);
+        paint(ui, child, visit, visit_v2, user);
 }
 
 nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user)
@@ -267,6 +275,16 @@ nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user)
         return NUI_INVALID;
     nui_update_layout(ui);
     if (ui->root)
-        paint(ui, ui->root, visit, user);
+        paint(ui, ui->root, visit, NULL, user);
+    return NUI_OK;
+}
+
+nui_status nui_visit_v2(nui_context *ui, nui_paint_visitor_v2 visit, void *user)
+{
+    if (!ui || !visit)
+        return NUI_INVALID;
+    nui_update_layout(ui);
+    if (ui->root)
+        paint(ui, ui->root, NULL, visit, user);
     return NUI_OK;
 }

@@ -34,6 +34,12 @@ void nui_vk_resize(nui_vk *renderer);
 VkResult nui_vk_draw(nui_vk *renderer, uint32_t width, uint32_t height,
                      const nui_vk_vertex *vertices, uint32_t count);
 
+/* Vulkan-only target. Pixels are tightly packed BGRA8 sRGB and borrowed until
+ * the next call or destroy. On failure, destroy or recreate the renderer. */
+VkResult nui_vk_create_offscreen(VkBool32 allow_software, nui_vk **out);
+VkResult nui_vk_readback(nui_vk *, uint32_t width, uint32_t height,
+                        const nui_vk_vertex *, uint32_t count, const void **pixels);
+
 #ifdef __cplusplus
 }
 #endif

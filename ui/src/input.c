@@ -56,6 +56,47 @@ static uint32_t hit(const nui_context *ui, uint32_t index, float x, float y)
     return nui_interactive(node) ? index : 0;
 }
 
+static void place_caret(nui_context *ui, uint32_t index, float x, int select)
+{
+    nui_node *node = &ui->nodes[index];
+    if (node->kind != NUI_TEXTBOX || ui->preedit_bytes)
+        return;
+    float font = nui_resolve_style(ui, index, 0).font_size;
+    float target = x - node->bounds.x - 12;
+    if (ui->measure && node->caret) {
+        float prefix = ui->measure(ui->metrics_user, node->text, node->caret, font);
+        target += fmaxf(0, prefix + 2 - fmaxf(0, node->bounds.width - 24));
+    }
+    uint32_t caret = 0, high = node->bytes;
+    if (ui->measure) {
+        while (caret < high) {
+            uint32_t start = (caret + high) / 2;
+            if (start && ((unsigned char)node->text[start] & 0xc0u) == 0x80u)
+                start = nui_utf8_previous(node->text, start + 1);
+            uint32_t end = start;
+            nui_utf8_next(node->text, node->bytes, &end);
+            float before = start ? ui->measure(ui->metrics_user, node->text, start, font) : 0;
+            float after = ui->measure(ui->metrics_user, node->text, end, font);
+            if (target <= (before + after) / 2)
+                high = start;
+            else
+                caret = end;
+        }
+    } else {
+        float edge = font * 0.3f;
+        while (caret < high && edge < target) {
+            nui_utf8_next(node->text, node->bytes, &caret);
+            edge += font * 0.6f;
+        }
+    }
+    if (node->caret != caret || (!select && node->anchor != caret)) {
+        node->caret = caret;
+        if (!select)
+            node->anchor = caret;
+        nui_invalidate(ui, 0);
+    }
+}
+
 static nui_status pointer_input(nui_context *ui, const nui_input *input)
 {
     if (!isfinite(input->x) || !isfinite(input->y))
@@ -73,10 +114,14 @@ static nui_status pointer_input(nui_context *ui, const nui_input *input)
     }
     if (input->action == NUI_POINTER_DOWN) {
         nui_focus(ui, index);
+        if (index)
+            place_caret(ui, index, input->x / ui->scale, 0);
         if (ui->capture != index) {
             ui->capture = index;
             nui_invalidate(ui, 0);
         }
+    } else if (input->action == NUI_POINTER_MOVE && ui->capture == ui->focus && ui->capture) {
+        place_caret(ui, ui->capture, input->x / ui->scale, 1);
     } else if (input->action == NUI_POINTER_UP) {
         if (ui->capture) {
             ui->capture = 0;
@@ -132,12 +177,13 @@ static nui_status edit(nui_context *ui, uint32_t start, uint32_t end,
     if (end < node->bytes)
         memcpy(buffer + start + bytes, node->text + end, node->bytes - end);
     uint64_t revision = ui->revision;
+    uint32_t old_caret = node->caret, old_anchor = node->anchor;
     nui_status result = nui_set_text(ui, node->id, buffer, length);
     if (result == NUI_OK) {
-        node->caret = start + bytes;
+        node->caret = node->anchor = start + bytes;
         if (revision != ui->revision)
             nui_event_push(ui, NUI_CHANGED, ui->focus);
-        else if (ui->preedit_bytes) {
+        else if (ui->preedit_bytes || old_caret != node->caret || old_anchor != node->anchor) {
             ui->preedit_bytes = 0;
             nui_invalidate(ui, 0);
         }
@@ -160,22 +206,44 @@ static nui_status keyboard(nui_context *ui, const nui_input *input)
     if (node->kind != NUI_TEXTBOX || ui->preedit_bytes)
         return NUI_OK;
     uint32_t caret = node->caret, next = caret;
-    if (input->key == NUI_KEY_LEFT || input->key == NUI_KEY_BACKSPACE)
+    uint32_t start = caret < node->anchor ? caret : node->anchor;
+    uint32_t end = caret > node->anchor ? caret : node->anchor;
+    int select = (input->modifiers & NUI_MOD_SHIFT) != 0;
+    if (input->key == NUI_KEY_SELECT_ALL) {
+        if (node->anchor || caret != node->bytes) {
+            node->anchor = 0;
+            node->caret = node->bytes;
+            nui_invalidate(ui, 0);
+        }
+        return NUI_OK;
+    }
+    if ((input->key == NUI_KEY_BACKSPACE || input->key == NUI_KEY_DELETE) && start != end)
+        return edit(ui, start, end, NULL, 0);
+    if (input->key == NUI_KEY_LEFT)
+        next = !select && start != end ? start : nui_utf8_previous(node->text, caret);
+    else if (input->key == NUI_KEY_BACKSPACE)
         next = nui_utf8_previous(node->text, caret);
+    else if (input->key == NUI_KEY_RIGHT && !select && start != end)
+        next = end;
     else if (input->key == NUI_KEY_RIGHT || input->key == NUI_KEY_DELETE)
         nui_utf8_next(node->text, node->bytes, &next);
     else if (input->key == NUI_KEY_HOME)
         next = 0;
     else if (input->key == NUI_KEY_END)
         next = node->bytes;
-    if (next == caret)
+    else
         return NUI_OK;
-    if (input->key == NUI_KEY_BACKSPACE)
-        return edit(ui, next, caret, NULL, 0);
-    if (input->key == NUI_KEY_DELETE)
-        return edit(ui, caret, next, NULL, 0);
-    node->caret = next;
-    nui_invalidate(ui, 0);
+    if (input->key == NUI_KEY_BACKSPACE || input->key == NUI_KEY_DELETE) {
+        if (next != caret)
+            return next < caret ? edit(ui, next, caret, NULL, 0) : edit(ui, caret, next, NULL, 0);
+        return NUI_OK;
+    }
+    if (next != caret || (!select && node->anchor != next)) {
+        node->caret = next;
+        if (!select)
+            node->anchor = next;
+        nui_invalidate(ui, 0);
+    }
     return NUI_OK;
 }
 
@@ -188,8 +256,11 @@ static nui_status text_input(nui_context *ui, const nui_input *input)
     const nui_node *node = &ui->nodes[ui->focus];
     if (node->kind != NUI_TEXTBOX)
         return NUI_OK;
-    if (input->action == NUI_TEXT_COMMIT && input->text_bytes)
-        return edit(ui, node->caret, node->caret, input->text, input->text_bytes);
+    if (input->action == NUI_TEXT_COMMIT && input->text_bytes) {
+        uint32_t start = node->caret < node->anchor ? node->caret : node->anchor;
+        uint32_t end = node->caret > node->anchor ? node->caret : node->anchor;
+        return edit(ui, start, end, input->text, input->text_bytes);
+    }
     if (ui->preedit_bytes != input->text_bytes ||
         (input->text_bytes && memcmp(ui->preedit, input->text, input->text_bytes))) {
         if (input->text_bytes)

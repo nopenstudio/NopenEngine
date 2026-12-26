@@ -181,8 +181,9 @@ static void glyphs(preview_canvas *canvas, const char *text, uint32_t length,
     }
 }
 
-static void paint_text(preview_canvas *canvas, const nui_paint_item *item, nui_rect box, nui_rect clip)
+static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, nui_rect box, nui_rect clip)
 {
+    const nui_paint_item *item = &entry->item;
     if (!set_font(canvas, item->style.font_size))
         return;
     float padding = item->kind == NUI_TEXT ? 0 : 12 * canvas->scale;
@@ -199,17 +200,25 @@ static void paint_text(preview_canvas *canvas, const nui_paint_item *item, nui_r
         glyphs(canvas, item->text, item->text_bytes, x, baseline, clip, color);
         return;
     }
-    float prefix = width_pixels(canvas, item->text, item->caret_byte);
+    uint32_t prefix_bytes = item->preedit_bytes ? entry->selection_start : item->caret_byte;
+    uint32_t suffix_byte = item->preedit_bytes ? entry->selection_end : item->caret_byte;
+    float prefix = width_pixels(canvas, item->text, prefix_bytes);
     float composition = width_pixels(canvas, item->preedit, item->preedit_bytes);
     if (prefix + composition + 2 > text_box.width)
         x -= prefix + composition + 2 - text_box.width;
     float caret = x + prefix;
+    if (entry->selection_start < entry->selection_end && !item->preedit_bytes) {
+        float a = width_pixels(canvas, item->text, entry->selection_start);
+        float b = width_pixels(canvas, item->text, entry->selection_end);
+        quad(canvas, (nui_rect){x + a, baseline - canvas->font_pixels, fmaxf(0, b - a), canvas->font_pixels + 3.0f},
+             clip, 0x608fc9a0, -1, 0, 1);
+    }
     if (item->preedit_bytes) {
-        glyphs(canvas, item->text, item->caret_byte, x, baseline, clip, color);
+        glyphs(canvas, item->text, prefix_bytes, x, baseline, clip, color);
         glyphs(canvas, item->preedit, item->preedit_bytes, caret, baseline, clip, color);
         quad(canvas, (nui_rect){caret, baseline + 2, composition, 1}, clip, color, -1, 0, 1);
-        if (item->caret_byte < item->text_bytes)
-            glyphs(canvas, item->text + item->caret_byte, item->text_bytes - item->caret_byte,
+        if (suffix_byte < item->text_bytes)
+            glyphs(canvas, item->text + suffix_byte, item->text_bytes - suffix_byte,
                    caret + composition, baseline, clip, color);
     } else {
         glyphs(canvas, item->text, item->text_bytes, x, baseline, clip, color);
@@ -219,8 +228,9 @@ static void paint_text(preview_canvas *canvas, const nui_paint_item *item, nui_r
          clip, color, -1, 0, 1);
 }
 
-static void paint_item(void *user, const nui_paint_item *item)
+static void paint_item(void *user, const nui_paint_item_v2 *entry)
 {
+    const nui_paint_item *item = &entry->item;
     preview_canvas *canvas = user;
     if (canvas->failed)
         return;
@@ -230,12 +240,12 @@ static void paint_item(void *user, const nui_paint_item *item)
     if (item->style.border_width > 0)
         quad(canvas, box, clip, item->style.border, radius, item->style.border_width * canvas->scale, 1);
     if (item->text_bytes || (item->kind == NUI_TEXTBOX && item->focused))
-        paint_text(canvas, item, box, clip);
+        paint_text(canvas, entry, box, clip);
 }
 
 int canvas_draw(preview_canvas *canvas, nui_context *ui)
 {
     canvas->failed = 0;
     canvas->count = 0;
-    return nui_visit(ui, paint_item, canvas) == NUI_OK && !canvas->failed;
+    return nui_visit_v2(ui, paint_item, canvas) == NUI_OK && !canvas->failed;
 }

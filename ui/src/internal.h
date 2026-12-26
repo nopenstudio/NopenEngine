@@ -17,7 +17,9 @@ typedef struct {
     nui_layout_options layout;
     nui_style style;
     char *text;
-    uint32_t bytes, caret;
+    uint32_t bytes, caret, anchor;
+    uint32_t label_bytes;
+    char label[NUI_ACCESS_LABEL_LIMIT + 1u];
     nui_size desired;
     nui_rect bounds, clip;
 } nui_node;

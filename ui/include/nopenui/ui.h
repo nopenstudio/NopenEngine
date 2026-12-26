@@ -63,7 +63,7 @@ enum {
 };
 enum {
     NUI_KEY_TAB = 1, NUI_KEY_ENTER, NUI_KEY_SPACE, NUI_KEY_BACKSPACE,
-    NUI_KEY_DELETE, NUI_KEY_LEFT, NUI_KEY_RIGHT, NUI_KEY_HOME, NUI_KEY_END
+    NUI_KEY_DELETE, NUI_KEY_LEFT, NUI_KEY_RIGHT, NUI_KEY_HOME, NUI_KEY_END, NUI_KEY_SELECT_ALL
 };
 enum { NUI_MOD_SHIFT = 1, NUI_MOD_REPEAT = 2 };
 typedef struct {
@@ -89,6 +89,15 @@ typedef struct {
     uint32_t text_bytes, preedit_bytes, caret_byte, focused;
 } nui_paint_item;
 typedef void (*nui_paint_visitor)(void *, const nui_paint_item *);
+typedef struct {
+    nui_paint_item item;
+    uint32_t selection_start, selection_end;
+} nui_paint_item_v2;
+typedef void (*nui_paint_visitor_v2)(void *, const nui_paint_item_v2 *);
+
+typedef uint32_t nui_view_policy;
+enum { NUI_VIEW_AUTO, NUI_VIEW_PC, NUI_VIEW_TABLET, NUI_VIEW_PHONE };
+#define NUI_ACCESS_LABEL_LIMIT 96u
 
 /* A context and its controls belong to one UI thread. Handle 0 is invalid and
  * reserved for no control. Status-returning calls leave out parameters alone on
@@ -119,6 +128,14 @@ NUI_API nui_status nui_poll(nui_context *ui, nui_event *out);
  * revision independently, and repaint on surface exposure/recreation. */
 NUI_API uint64_t nui_revision(const nui_context *ui);
 NUI_API nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user);
+
+/* Additive ABI 1 entry points. Automatic policy uses the logical width in DIP. */
+NUI_API nui_view_policy nui_viewport(nui_view_policy preferred, float logical_width);
+NUI_API nui_status nui_set_access_label(nui_context *, nui_handle, const char *utf8, uint32_t bytes);
+NUI_API nui_status nui_get_access_label(const nui_context *, nui_handle, char *buffer, uint32_t capacity,
+                                         uint32_t *bytes);
+NUI_API nui_status nui_get_selection(const nui_context *, nui_handle, uint32_t *start_byte, uint32_t *end_byte);
+NUI_API nui_status nui_visit_v2(nui_context *, nui_paint_visitor_v2, void *);
 
 #ifdef __cplusplus
 }

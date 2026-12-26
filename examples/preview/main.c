@@ -281,6 +281,8 @@ static int handle_event(preview *app, const SDL_Event *event)
         }
         if (event->key.keysym.mod & KMOD_CTRL) {
             SDL_Keycode key = event->key.keysym.sym;
+            if (key == SDLK_a && nui_focused(app->ui) == app->textbox)
+                return pump_ui(app, &(nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_SELECT_ALL});
             if (key == SDLK_EQUALS || key == SDLK_MINUS || key == SDLK_0) {
                 float delta = key == SDLK_EQUALS ? 0.25f : -0.25f;
                 app->dpi_override = key == SDLK_0 ? 0 : fmaxf(0.5f, fminf(4, app->canvas.scale + delta));

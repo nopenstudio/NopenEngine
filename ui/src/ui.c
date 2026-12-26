@@ -272,7 +272,7 @@ nui_status nui_set_text(nui_context *ui, nui_handle handle, const char *text, ui
     }
     free(node->text);
     node->text = copy;
-    node->bytes = node->caret = bytes;
+    node->bytes = node->caret = node->anchor = bytes;
     if (ui->focus == index)
         ui->preedit_bytes = 0;
     nui_invalidate(ui, 1);
@@ -343,5 +343,60 @@ nui_status nui_bounds(nui_context *ui, nui_handle handle, nui_rect *out)
         return NUI_INVALID;
     nui_update_layout(ui);
     *out = ui->nodes[index].bounds;
+    return NUI_OK;
+}
+
+nui_view_policy nui_viewport(nui_view_policy preferred, float logical_width)
+{
+    if (preferred >= NUI_VIEW_PC && preferred <= NUI_VIEW_PHONE)
+        return preferred;
+    if (logical_width >= 840)
+        return NUI_VIEW_PC;
+    return logical_width >= 540 ? NUI_VIEW_TABLET : NUI_VIEW_PHONE;
+}
+
+nui_status nui_set_access_label(nui_context *ui, nui_handle handle, const char *text, uint32_t bytes)
+{
+    uint32_t index = nui_slot(ui, handle);
+    if (!index)
+        return NUI_INVALID_HANDLE;
+    if (bytes > NUI_ACCESS_LABEL_LIMIT)
+        return NUI_LIMIT;
+    if (!nui_utf8_line(text, bytes))
+        return NUI_INVALID;
+    nui_node *node = &ui->nodes[index];
+    if (bytes)
+        memcpy(node->label, text, bytes);
+    node->label[bytes] = 0;
+    node->label_bytes = bytes;
+    return NUI_OK;
+}
+
+nui_status nui_get_access_label(const nui_context *ui, nui_handle handle, char *buffer, uint32_t capacity,
+                                uint32_t *bytes)
+{
+    uint32_t index = nui_slot(ui, handle);
+    if (!index)
+        return NUI_INVALID_HANDLE;
+    if (!bytes || (!buffer && capacity))
+        return NUI_INVALID;
+    const nui_node *node = &ui->nodes[index];
+    *bytes = node->label_bytes;
+    if (capacity <= node->label_bytes)
+        return NUI_SMALL_BUFFER;
+    memcpy(buffer, node->label, node->label_bytes + 1);
+    return NUI_OK;
+}
+
+nui_status nui_get_selection(const nui_context *ui, nui_handle handle, uint32_t *start, uint32_t *end)
+{
+    uint32_t index = nui_slot(ui, handle);
+    if (!index)
+        return NUI_INVALID_HANDLE;
+    const nui_node *node = &ui->nodes[index];
+    if (!start || !end || node->kind != NUI_TEXTBOX)
+        return NUI_INVALID;
+    *start = node->caret < node->anchor ? node->caret : node->anchor;
+    *end = node->caret > node->anchor ? node->caret : node->anchor;
     return NUI_OK;
 }
