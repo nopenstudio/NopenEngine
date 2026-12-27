@@ -42,7 +42,12 @@ VkResult nui_vk_readback(nui_vk *, uint32_t width, uint32_t height,
 
 /* Version 1 analytic primitive batch. box/rounded boxes are x,y,w,h in
  * pixels; clip uses left,top,right,bottom. Negative radii[0] selects a hard
- * coverage quad (e.g. a glyph span). Zero width disables a rounded clip. */
+ * coverage quad (e.g. a glyph span). -2 selects a segment (radii[1]
+ * is its radius, effect contains box-local endpoints), -3 a filled graph
+ * segment (effect.xy are box-local y coordinates), -4 a highlight stripe
+ * (effect.x is normalized time). A negative shadow opacity selects a colored
+ * glow using the border color and Gaussian sigma. Zero width disables a
+ * rounded clip. */
 typedef struct {
     float box[4], clip[4], radii[4], top[4], bottom[4], border[4];
     float effect[4]; /* border width, top shine, Gaussian sigma, shadow opacity */
@@ -51,6 +56,7 @@ typedef struct {
 
 /* Latest WSI CPU upload and command-recording time, excluding acquire/present wait. */
 uint64_t nui_vk_encode_ns(const nui_vk *);
+uint32_t nui_vk_draw_calls(const nui_vk *);
 VkResult nui_vk_draw_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
                               const nui_vk_shape_v1 *, uint32_t count);
 VkResult nui_vk_read_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
@@ -65,6 +71,17 @@ typedef struct {
  * A nonzero force_full invalidates pixel retention for this render. */
 VkResult nui_vk_read_shapes_damage_v1(nui_vk *, uint32_t width, uint32_t height,
     const nui_vk_shape_v1 *, uint32_t count, VkBool32 force_full,
+    const void **pixels, nui_vk_damage_v1 *damage);
+
+/* Upload a linear RGBA8 MSDF texture once to an offscreen renderer. An
+ * instance with radii[0] = -7 uses its effect as a normalized UV rectangle. */
+VkResult nui_vk_load_msdf(nui_vk *, uint32_t width, uint32_t height, const uint8_t *rgba);
+
+/* Cache a 4:1 downsampled Kawase blur of a scene prefix. Glass instances
+ * use radii[0] -6, radius in radii[1], frame width/height in effect.xy,
+ * and tint with mix amount in top. The prefix must contain ordinary shapes. */
+VkResult nui_vk_read_glass_v1(nui_vk *, uint32_t width, uint32_t height,
+    const nui_vk_shape_v1 *, uint32_t count, uint32_t backdrop_count, VkBool32 force_full,
     const void **pixels, nui_vk_damage_v1 *damage);
 
 #ifdef __cplusplus

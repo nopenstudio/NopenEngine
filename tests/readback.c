@@ -27,8 +27,31 @@ static int test_shapes(nui_vk *renderer)
            clip_corner[1]==background[1] && clip_center[2]==255 && clip_center[1]==0;
 }
 
+#ifdef __linux__
+#include <dirent.h>
+#include <errno.h>
+
+static int fd_count(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir)
+        return -1;
+    int count = -1; /* Exclude the directory descriptor. */
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)))
+        if (entry->d_name[0] != '.')
+            ++count;
+    int error = errno;
+    return closedir(dir) || error ? -1 : count;
+}
+#endif
+
 int main(void)
 {
+#ifdef __linux__
+    int before = fd_count();
+#endif
     nui_vk *renderer = NULL;
     VkResult result = nui_vk_create_offscreen(VK_TRUE, &renderer);
     if (result != VK_SUCCESS) {
@@ -56,6 +79,14 @@ int main(void)
     if (result == VK_SUCCESS && !test_shapes(renderer))
         result = VK_ERROR_UNKNOWN;
     nui_vk_destroy(renderer);
+#ifdef __linux__
+    int after = fd_count();
+    printf("fds_before=%d fds_after=%d\n", before, after);
+    if (before < 0 || before != after) {
+        fprintf(stderr, "FAIL Vulkan descriptor lifetime\n");
+        return 1;
+    }
+#endif
     if (result == VK_SUCCESS)
         puts("PASS Vulkan offscreen legacy pixels and analytic SDF radii, gradient, GPU shadow and two rounded clips");
     else

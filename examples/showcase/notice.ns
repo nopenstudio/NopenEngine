@@ -1,4 +1,4 @@
 Seçim: UI'daki Değer.
-Seçim = 1000 ise { "Bildirimler açık" >> UI'daki MetinYaz. }
-Seçim = 0 ise { "Bildirimler kapalı" >> UI'daki MetinYaz. }
-Seçim >> UI'daki DurumYaz.
+Seçim = 1000 ise { "Bildirimler açık" >> UI'daki Metin Yaz. }
+Seçim = 0 ise { "Bildirimler kapalı" >> UI'daki Metin Yaz. }
+Seçim >> UI'daki Durum Yaz.

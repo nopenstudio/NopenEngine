@@ -37,6 +37,28 @@ typedef struct {
     VkBool32 coherent;
 } vertex_buffer;
 
+typedef struct {
+    VkImage image;
+    VkDeviceMemory memory;
+    VkImageView view;
+    VkFramebuffer framebuffer;
+    VkDescriptorSet descriptor;
+} glass_image;
+
+typedef struct {
+    glass_image source, blurred;
+    VkSampler sampler;
+    VkDescriptorSet normal;
+    VkDescriptorPool pool;
+    VkDescriptorSetLayout set_layout;
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    VkRenderPass pass;
+    VkExtent2D extent;
+    uint32_t cached_prefix;
+    int valid;
+} glass_cache;
+
 struct nui_vk {
     VkInstance instance;
     VkSurfaceKHR surface;
@@ -50,6 +72,8 @@ struct nui_vk {
     VkSemaphore acquired;
     VkFence submitted;
     VkPipelineLayout pipeline_layout;
+    glass_cache glass;
+    glass_image atlas;
     swap_resources swap;
     vertex_buffer vertices, readback;
     VkImage offscreen_image;
@@ -60,7 +84,7 @@ struct nui_vk {
     int recreate;
     VkBool32 incremental_present;
     nui_vk_shape_v1 *previous;
-    uint32_t previous_count, previous_capacity;
+    uint32_t previous_count, previous_capacity, draw_calls;
     int retained;
 };
 
@@ -89,6 +113,26 @@ static void destroy_buffer(VkDevice device, vertex_buffer *buffer)
     *buffer = (vertex_buffer){0};
 }
 
+static void destroy_glass(nui_vk *vk)
+{
+    glass_cache *cache = &vk->glass;
+    glass_image *images[] = {&cache->source, &cache->blurred};
+    for (unsigned i = 0; i < 2; ++i) {
+        glass_image *image = images[i];
+        vkDestroyFramebuffer(vk->device, image->framebuffer, NULL);
+        vkDestroyImageView(vk->device, image->view, NULL);
+        vkDestroyImage(vk->device, image->image, NULL);
+        vkFreeMemory(vk->device, image->memory, NULL);
+    }
+    vkDestroyPipeline(vk->device, cache->pipeline, NULL);
+    vkDestroyRenderPass(vk->device, cache->pass, NULL);
+    vkDestroyPipelineLayout(vk->device, cache->layout, NULL);
+    vkDestroyDescriptorPool(vk->device, cache->pool, NULL);
+    vkDestroyDescriptorSetLayout(vk->device, cache->set_layout, NULL);
+    vkDestroySampler(vk->device, cache->sampler, NULL);
+    *cache = (glass_cache){0};
+}
+
 void nui_vk_destroy(nui_vk *vk)
 {
     if (!vk)
@@ -96,6 +140,10 @@ void nui_vk_destroy(nui_vk *vk)
     if (vk->device) {
         vkDeviceWaitIdle(vk->device);
         destroy_buffer(vk->device, &vk->vertices);
+        destroy_glass(vk);
+        vkDestroyImageView(vk->device, vk->atlas.view, NULL);
+        vkDestroyImage(vk->device, vk->atlas.image, NULL);
+        vkFreeMemory(vk->device, vk->atlas.memory, NULL);
         destroy_swap(vk->device, &vk->swap);
         destroy_buffer(vk->device, &vk->readback);
         vkDestroyImage(vk->device, vk->offscreen_image, NULL);
@@ -312,6 +360,12 @@ static VkResult create_renderer(const nui_vk_host *host, VkBool32 allow_software
     nui_vk *vk = calloc(1, sizeof(*vk));
     if (!vk)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
+    vk->previous_capacity = 262144;
+    vk->previous = malloc(sizeof(*vk->previous) * vk->previous_capacity);
+    if (!vk->previous) {
+        free(vk);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     vk->offscreen = !host;
     VkApplicationInfo app = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "NopenUI",
@@ -396,7 +450,7 @@ static VkResult surface_format(nui_vk *vk, VkSurfaceFormatKHR *out)
     return status;
 }
 
-static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format, int load)
+static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format, int load, int sampled)
 {
     VkAttachmentDescription attachment = {
         .format = format, .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -405,14 +459,14 @@ static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format, i
         .initialLayout = load
             ? (vk->offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
             : VK_IMAGE_LAYOUT_UNDEFINED,
-        .finalLayout = vk->offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        .finalLayout = sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : vk->offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
     };
     VkAttachmentReference reference = {.attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
         .colorAttachmentCount = 1, .pColorAttachments = &reference
     };
-    const VkSubpassDependency dependencies[] = {
+    VkSubpassDependency dependencies[] = {
         {.srcSubpass = VK_SUBPASS_EXTERNAL, .dstSubpass = 0,
          .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
                          (vk->offscreen ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0),
@@ -424,6 +478,12 @@ static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format, i
          .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
          .dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT}
     };
+    if (vk->offscreen) {
+        dependencies[0].srcStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependencies[0].srcAccessMask |= VK_ACCESS_SHADER_READ_BIT;
+        dependencies[1].dstStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependencies[1].dstAccessMask |= VK_ACCESS_SHADER_READ_BIT;
+    }
     VkRenderPassCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
         .pAttachments = &attachment, .subpassCount = 1, .pSubpasses = &subpass,
@@ -432,7 +492,7 @@ static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format, i
     return vkCreateRenderPass(vk->device, &info, NULL, load ? &swap->load_pass : &swap->pass);
 }
 
-static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
+static VkResult render_pipeline(nui_vk *vk, swap_resources *swap, int glass)
 {
     VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
     VkShaderModuleCreateInfo shader = {
@@ -443,8 +503,8 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
     VkResult status = vkCreateShaderModule(vk->device, &shader, NULL, &vert);
     if (status != VK_SUCCESS)
         return status;
-    shader.codeSize = vk->shapes ? sizeof(nui_shape_frag_spv) : sizeof(nui_frag_spv);
-    shader.pCode = vk->shapes ? nui_shape_frag_spv : nui_frag_spv;
+    shader.codeSize = glass ? sizeof(nui_glass_frag_spv) : vk->shapes ? sizeof(nui_shape_frag_spv) : sizeof(nui_frag_spv);
+    shader.pCode = glass ? nui_glass_frag_spv : vk->shapes ? nui_shape_frag_spv : nui_frag_spv;
     status = vkCreateShaderModule(vk->device, &shader, NULL, &frag);
     if (status != VK_SUCCESS) {
         vkDestroyShaderModule(vk->device, vert, NULL);
@@ -511,7 +571,7 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = stages,
         .pVertexInputState = &input, .pInputAssemblyState = &assembly, .pViewportState = &viewport,
         .pRasterizationState = &raster, .pMultisampleState = &samples, .pColorBlendState = &blend,
-        .pDynamicState = &dynamic, .layout = vk->pipeline_layout, .renderPass = swap->pass
+        .pDynamicState = &dynamic, .layout = glass ? vk->glass.layout : vk->pipeline_layout, .renderPass = swap->pass
     };
     status = vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &pipeline, NULL, &swap->pipeline);
     vkDestroyShaderModule(vk->device, frag, NULL);
@@ -610,11 +670,11 @@ static VkResult create_swap(nui_vk *vk, uint32_t width, uint32_t height)
     /* Vulkan retires oldSwapchain even when creation fails. */
     destroy_swap(vk->device, &vk->swap);
     if (status == VK_SUCCESS)
-        status = render_pass(vk, &next, format.format, 0);
+        status = render_pass(vk, &next, format.format, 0, 0);
     if (status == VK_SUCCESS)
-        status = render_pass(vk, &next, format.format, 1);
+        status = render_pass(vk, &next, format.format, 1, 0);
     if (status == VK_SUCCESS)
-        status = render_pipeline(vk, &next);
+        status = render_pipeline(vk, &next, 0);
     if (status == VK_SUCCESS)
         status = create_images(vk, &next, format.format);
     if (status != VK_SUCCESS) {
@@ -679,14 +739,150 @@ static VkResult reserve_buffer(nui_vk *vk, vertex_buffer *target, VkDeviceSize b
     return VK_SUCCESS;
 }
 
-static VkResult upload_vertices(nui_vk *vk, const void *vertices, uint32_t count)
+static VkResult make_sampled_image(nui_vk *vk, glass_image *image, VkExtent2D extent, VkFormat format,
+                                   VkImageUsageFlags usage)
+{
+    VkImageCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+        .format = format, .extent = {extent.width, extent.height, 1},
+        .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage | VK_IMAGE_USAGE_SAMPLED_BIT
+    };
+    VkResult status = vkCreateImage(vk->device, &info, NULL, &image->image);
+    if (status != VK_SUCCESS)
+        return status;
+    VkMemoryRequirements need;
+    VkPhysicalDeviceMemoryProperties memory;
+    vkGetImageMemoryRequirements(vk->device, image->image, &need);
+    vkGetPhysicalDeviceMemoryProperties(vk->physical, &memory);
+    uint32_t type = UINT32_MAX;
+    for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+        if (need.memoryTypeBits & (1u << i)) {
+            type = i;
+            if (memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                break;
+        }
+    if (type == UINT32_MAX)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkMemoryAllocateInfo allocation = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = need.size, .memoryTypeIndex = type
+    };
+    status = vkAllocateMemory(vk->device, &allocation, NULL, &image->memory);
+    if (status == VK_SUCCESS)
+        status = vkBindImageMemory(vk->device, image->image, image->memory, 0);
+    if (status != VK_SUCCESS)
+        return status;
+    VkImageViewCreateInfo view = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image->image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = info.format,
+        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1}
+    };
+    return vkCreateImageView(vk->device, &view, NULL, &image->view);
+}
+
+static VkResult make_glass_image(nui_vk *vk, glass_image *image)
+{
+    glass_cache *cache = &vk->glass;
+    VkResult status = make_sampled_image(vk, image, cache->extent, VK_FORMAT_B8G8R8A8_SRGB,
+                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    if (status != VK_SUCCESS)
+        return status;
+    VkFramebufferCreateInfo framebuffer = {
+        .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = cache->pass,
+        .attachmentCount = 1, .pAttachments = &image->view, .layers = 1,
+        .width = cache->extent.width, .height = cache->extent.height
+    };
+    return vkCreateFramebuffer(vk->device, &framebuffer, NULL, &image->framebuffer);
+}
+
+static VkResult create_glass(nui_vk *vk)
+{
+    glass_cache *cache = &vk->glass;
+    cache->extent = (VkExtent2D){(vk->width + 3) / 4, (vk->height + 3) / 4};
+    const VkDescriptorSetLayoutBinding bindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL}
+    };
+    VkDescriptorSetLayoutCreateInfo set = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = bindings
+    };
+    VkResult status = vkCreateDescriptorSetLayout(vk->device, &set, NULL, &cache->set_layout);
+    VkPushConstantRange range = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 12};
+    VkPipelineLayoutCreateInfo layout = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
+        .pSetLayouts = &cache->set_layout, .pushConstantRangeCount = 1, .pPushConstantRanges = &range
+    };
+    if (status == VK_SUCCESS)
+        status = vkCreatePipelineLayout(vk->device, &layout, NULL, &cache->layout);
+    swap_resources pass = {0};
+    if (status == VK_SUCCESS)
+        status = render_pass(vk, &pass, VK_FORMAT_B8G8R8A8_SRGB, 0, 1);
+    cache->pass = pass.pass;
+    if (status == VK_SUCCESS)
+        status = render_pipeline(vk, &pass, 1);
+    cache->pipeline = pass.pipeline;
+    if (status == VK_SUCCESS)
+        status = make_glass_image(vk, &cache->source);
+    if (status == VK_SUCCESS)
+        status = make_glass_image(vk, &cache->blurred);
+    VkSamplerCreateInfo sampler = {
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+    };
+    if (status == VK_SUCCESS)
+        status = vkCreateSampler(vk->device, &sampler, NULL, &cache->sampler);
+    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6};
+    VkDescriptorPoolCreateInfo pool = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 3,
+        .poolSizeCount = 1, .pPoolSizes = &size
+    };
+    if (status == VK_SUCCESS)
+        status = vkCreateDescriptorPool(vk->device, &pool, NULL, &cache->pool);
+    VkDescriptorSetLayout layouts[] = {cache->set_layout, cache->set_layout, cache->set_layout};
+    VkDescriptorSetAllocateInfo allocate = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = cache->pool,
+        .descriptorSetCount = 3, .pSetLayouts = layouts
+    };
+    VkDescriptorSet sets[3];
+    if (status == VK_SUCCESS)
+        status = vkAllocateDescriptorSets(vk->device, &allocate, sets);
+    if (status != VK_SUCCESS) {
+        destroy_glass(vk);
+        return status;
+    }
+    cache->source.descriptor = sets[0];
+    cache->blurred.descriptor = sets[1];
+    cache->normal = vk->atlas.view ? sets[2] : VK_NULL_HANDLE;
+    VkImageView views[] = {cache->source.view, cache->blurred.view, vk->atlas.view};
+    for (unsigned i = 0; i < (vk->atlas.view ? 3u : 2u); ++i) {
+        VkDescriptorImageInfo info[] = {
+            {cache->sampler, views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {cache->sampler, vk->atlas.view ? vk->atlas.view : views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+        };
+        VkWriteDescriptorSet writes[] = {
+            {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[i], .dstBinding = 0,
+             .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &info[0]},
+            {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[i], .dstBinding = 1,
+             .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &info[1]}
+        };
+        vkUpdateDescriptorSets(vk->device, 2, writes, 0, NULL);
+    }
+    return VK_SUCCESS;
+}
+
+static VkResult upload_vertices(nui_vk *vk, const void *vertices, uint32_t count, const nui_vk_shape_v1 *extra)
 {
     VkDeviceSize bytes = (VkDeviceSize)count * (vk->shapes ? sizeof(nui_vk_shape_v1) : sizeof(nui_vk_vertex));
     if (bytes) {
-        VkResult status = reserve_buffer(vk, &vk->vertices, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        VkDeviceSize required = bytes + (extra ? sizeof(*extra) : 0);
+        if (vk->shapes && required <= (VkDeviceSize)(vk->previous_capacity + 1) * sizeof(nui_vk_shape_v1))
+            required = (VkDeviceSize)(vk->previous_capacity + 1) * sizeof(nui_vk_shape_v1);
+        VkResult status = reserve_buffer(vk, &vk->vertices, required, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         if (status != VK_SUCCESS)
             return status;
         memcpy(vk->vertices.mapped, vertices, (size_t)bytes);
+        if (extra)
+            memcpy((unsigned char *)vk->vertices.mapped + bytes, extra, sizeof(*extra));
         if (!vk->vertices.coherent) {
             VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
                                          .memory = vk->vertices.memory, .size = VK_WHOLE_SIZE};
@@ -727,7 +923,7 @@ static VkRect2D bounds(const nui_vk_shape_v1 *shape, VkExtent2D extent)
     uint32_t xy[2][2];
     for (unsigned axis = 0; axis < 2; ++axis) {
         float begin = shape->box[axis] - bleed;
-        float end = shape->box[axis] + shape->box[axis+2] + bleed + (axis ? shape->effect[2] : 0);
+        float end = shape->box[axis] + shape->box[axis+2] + bleed + (axis && shape->radii[0] >= 0 ? shape->effect[2] : 0);
         if (!isfinite(begin) || !isfinite(end) || !isfinite(shape->clip[axis]) || !isfinite(shape->clip[axis+2]))
             return (VkRect2D){.extent = extent};
         if (begin < shape->clip[axis]) begin = shape->clip[axis];
@@ -772,13 +968,10 @@ static VkRect2D batch_damage(const nui_vk *vk, const nui_vk_shape_v1 *shapes, ui
 static void remember_batch(nui_vk *vk, const nui_vk_shape_v1 *batch, uint32_t count)
 {
     if (count > vk->previous_capacity) {
-        void *copy = realloc(vk->previous, (size_t)count * sizeof(*batch));
-        if (!copy) {
-            vk->retained = 0;
-            return;
-        }
-        vk->previous = copy;
-        vk->previous_capacity = count;
+        /* Larger external batches remain valid but require a full repaint. */
+        vk->retained = 0;
+        vk->previous_count = 0;
+        return;
     }
     if (count)
         memcpy(vk->previous, batch, (size_t)count * sizeof(*batch));
@@ -791,7 +984,42 @@ static int partial_rect(const nui_vk *vk, VkRect2D rect)
     return rect.extent.width != vk->swap.extent.width || rect.extent.height != vk->swap.extent.height;
 }
 
-static VkResult record(nui_vk *vk, uint32_t image, uint32_t count, VkRect2D scissor, int load)
+static void draw_batch(nui_vk *vk, VkRenderPass pass, VkFramebuffer framebuffer, VkExtent2D extent,
+                       VkRect2D scissor, VkDescriptorSet descriptor, uint32_t first, uint32_t count,
+                       int load, float width, float height)
+{
+    VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
+    VkRenderPassBeginInfo begin = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffer,
+        .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear
+    };
+    vkCmdBeginRenderPass(vk->command, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    if (load) {
+        VkClearAttachment background = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue = clear};
+        VkClearRect area = {.rect = scissor, .layerCount = 1};
+        vkCmdClearAttachments(vk->command, 1, &background, 1, &area);
+    }
+    if (count) {
+        VkViewport viewport = {.width = (float)extent.width, .height = (float)extent.height, .maxDepth = 1};
+        VkDeviceSize offset = 0;
+        VkPipelineLayout layout = descriptor ? vk->glass.layout : vk->pipeline_layout;
+        struct { float x, y; uint32_t srgb; } params = {2.0f / width, 2.0f / height, vk->swap.srgb};
+        vkCmdBindPipeline(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          descriptor ? vk->glass.pipeline : vk->swap.pipeline);
+        if (descriptor)
+            vkCmdBindDescriptorSets(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptor, 0, NULL);
+        vkCmdSetViewport(vk->command, 0, 1, &viewport);
+        vkCmdSetScissor(vk->command, 0, 1, &scissor);
+        vkCmdPushConstants(vk->command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(params), &params);
+        vkCmdBindVertexBuffers(vk->command, 0, 1, &vk->vertices.buffer, &offset);
+        vkCmdDraw(vk->command, vk->shapes ? 6 : count, vk->shapes ? count : 1, 0, first);
+        ++vk->draw_calls;
+    }
+    vkCmdEndRenderPass(vk->command);
+}
+
+static VkResult record(nui_vk *vk, uint32_t image, uint32_t count, VkRect2D scissor, int load,
+                       uint32_t backdrop, int refresh_blur)
 {
     VkResult status = vkResetCommandBuffer(vk->command, 0);
     if (status != VK_SUCCESS)
@@ -802,31 +1030,17 @@ static VkResult record(nui_vk *vk, uint32_t image, uint32_t count, VkRect2D scis
     status = vkBeginCommandBuffer(vk->command, &begin);
     if (status != VK_SUCCESS)
         return status;
-    VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
-    VkRenderPassBeginInfo pass = {
-        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = load ? vk->swap.load_pass : vk->swap.pass, .framebuffer = vk->swap.images[image].framebuffer,
-        .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear
-    };
-    vkCmdBeginRenderPass(vk->command, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    if (load) {
-        VkClearAttachment background = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue = clear};
-        VkClearRect area = {.rect = scissor, .layerCount = 1};
-        vkCmdClearAttachments(vk->command, 1, &background, 1, &area);
+    if (refresh_blur) {
+        glass_cache *cache = &vk->glass;
+        VkRect2D full = {.extent = cache->extent};
+        draw_batch(vk, cache->pass, cache->source.framebuffer, cache->extent, full, VK_NULL_HANDLE,
+                   0, backdrop, 0, (float)vk->width, (float)vk->height);
+        draw_batch(vk, cache->pass, cache->blurred.framebuffer, cache->extent, full, cache->source.descriptor,
+                   count, 1, 0, (float)cache->extent.width, (float)cache->extent.height);
     }
-    if (count) {
-        VkViewport viewport = {.width = (float)vk->swap.extent.width,
-                               .height = (float)vk->swap.extent.height, .maxDepth = 1};
-        VkDeviceSize offset = 0;
-        struct { float x, y; uint32_t srgb; } params = {2.0f / vk->width, 2.0f / vk->height, vk->swap.srgb};
-        vkCmdBindPipeline(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->swap.pipeline);
-        vkCmdSetViewport(vk->command, 0, 1, &viewport);
-        vkCmdSetScissor(vk->command, 0, 1, &scissor);
-        vkCmdPushConstants(vk->command, vk->pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(params), &params);
-        vkCmdBindVertexBuffers(vk->command, 0, 1, &vk->vertices.buffer, &offset);
-        vkCmdDraw(vk->command, vk->shapes ? 6 : count, vk->shapes ? count : 1, 0, 0);
-    }
-    vkCmdEndRenderPass(vk->command);
+    draw_batch(vk, load ? vk->swap.load_pass : vk->swap.pass, vk->swap.images[image].framebuffer,
+               vk->swap.extent, scissor, backdrop ? vk->glass.blurred.descriptor : vk->shapes ? vk->glass.normal : VK_NULL_HANDLE,
+               0, count, load, (float)vk->width, (float)vk->height);
     if (vk->offscreen) {
         VkBufferImageCopy region = {
             .bufferOffset = ((VkDeviceSize)(uint32_t)scissor.offset.y * vk->width +
@@ -871,6 +1085,8 @@ uint64_t nui_vk_encode_ns(const nui_vk *vk)
 
 static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *vertices, uint32_t count, int shapes)
 {
+    if (vk)
+        vk->draw_calls = 0;
     if (!vk || vk->offscreen || (count && !vertices) || count > NUI_VERTEX_LIMIT || (!shapes && count % 3))
         return VK_ERROR_INITIALIZATION_FAILED;
     if (!width || !height)
@@ -898,7 +1114,7 @@ static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *ve
         return VK_SUCCESS;
     }
     uint64_t started = nanoseconds();
-    status = upload_vertices(vk, vertices, count);
+    status = upload_vertices(vk, vertices, count, NULL);
     vk->encode_ns = elapsed(started);
     if (status != VK_SUCCESS)
         return status;
@@ -922,7 +1138,7 @@ static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *ve
             repaint = unite(repaint, vk->swap.history[i % DAMAGE_HISTORY]);
     }
     started = nanoseconds();
-    status = record(vk, image, count, repaint, partial_rect(vk, repaint));
+    status = record(vk, image, count, repaint, partial_rect(vk, repaint), 0, 0);
     vk->encode_ns += elapsed(started);
     if (status != VK_SUCCESS)
         return status;
@@ -976,6 +1192,7 @@ VkResult nui_vk_draw_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height, cons
 
 static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)
 {
+    destroy_glass(vk);
     destroy_swap(vk->device, &vk->swap);
     vkDestroyImage(vk->device, vk->offscreen_image, NULL);
     vkFreeMemory(vk->device, vk->offscreen_memory, NULL);
@@ -1013,11 +1230,11 @@ static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)
     if (status == VK_SUCCESS)
         status = vkBindImageMemory(vk->device, vk->offscreen_image, vk->offscreen_memory, 0);
     if (status == VK_SUCCESS)
-        status = render_pass(vk, &vk->swap, format, 0);
+        status = render_pass(vk, &vk->swap, format, 0, 0);
     if (status == VK_SUCCESS)
-        status = render_pass(vk, &vk->swap, format, 1);
+        status = render_pass(vk, &vk->swap, format, 1, 0);
     if (status == VK_SUCCESS)
-        status = render_pipeline(vk, &vk->swap);
+        status = render_pipeline(vk, &vk->swap, 0);
     if (status != VK_SUCCESS)
         return status;
     vk->swap.images = calloc(1, sizeof(*vk->swap.images));
@@ -1051,8 +1268,10 @@ static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)
 
 static VkResult readback(nui_vk *vk, uint32_t width, uint32_t height,
                          const void *vertices, uint32_t count, const void **pixels, int shapes,
-                         int force_full, nui_vk_damage_v1 *result)
+                         int force_full, nui_vk_damage_v1 *result, uint32_t backdrop)
 {
+    if (vk)
+        vk->draw_calls = 0;
     if (!vk || !vk->offscreen || !pixels || (count && !vertices) || count > NUI_VERTEX_LIMIT || (!shapes && count % 3) ||
         !width || !height || width > 4096 || height > 4096 || width > vk->properties.limits.maxImageDimension2D ||
         height > vk->properties.limits.maxImageDimension2D)
@@ -1064,17 +1283,42 @@ static VkResult readback(nui_vk *vk, uint32_t width, uint32_t height,
         if (status != VK_SUCCESS)
             return status;
     }
+    int refresh_blur = 0;
+    nui_vk_shape_v1 filter = {0};
+    if (shapes && (backdrop || vk->atlas.view) && !vk->glass.pipeline) {
+        status = create_glass(vk);
+        if (status != VK_SUCCESS)
+            return status;
+    }
+    if (backdrop) {
+        refresh_blur = !vk->glass.valid || !vk->retained || vk->glass.cached_prefix != backdrop ||
+            memcmp(vk->previous, vertices, (size_t)backdrop * sizeof(nui_vk_shape_v1)) != 0;
+        if (refresh_blur) {
+            filter.radii[0] = -5;
+            filter.box[2] = filter.clip[2] = (float)vk->glass.extent.width;
+            filter.box[3] = filter.clip[3] = (float)vk->glass.extent.height;
+        }
+    } else {
+        vk->glass.valid = 0;
+    }
     VkRect2D rect = shapes && !force_full ? batch_damage(vk, vertices, count) : full_rect(vk);
+    if (refresh_blur && !force_full) {
+        const nui_vk_shape_v1 *batch = vertices;
+        for (uint32_t index = backdrop; index < count; ++index)
+            if (batch[index].radii[0] == -6)
+                rect = unite(rect, bounds(&batch[index], vk->swap.extent));
+    }
     if (!rect.extent.width || !rect.extent.height) {
-        remember_batch(vk, vertices, count);
+        if (shapes)
+            remember_batch(vk, vertices, count);
         *pixels = vk->readback.mapped;
         if (result) *result = (nui_vk_damage_v1){0};
         return VK_SUCCESS;
     }
     int load = partial_rect(vk, rect);
-    status = upload_vertices(vk, vertices, count);
+    status = upload_vertices(vk, vertices, count, refresh_blur ? &filter : NULL);
     if (status == VK_SUCCESS)
-        status = record(vk, 0, count, rect, load);
+        status = record(vk, 0, count, rect, load, backdrop, refresh_blur);
     if (status == VK_SUCCESS)
         status = vkResetFences(vk->device, 1, &vk->submitted);
     VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -1089,6 +1333,10 @@ static VkResult readback(nui_vk *vk, uint32_t width, uint32_t height,
         status = vkInvalidateMappedMemoryRanges(vk->device, 1, &range);
     }
     if (status == VK_SUCCESS) {
+        if (refresh_blur) {
+            vk->glass.cached_prefix = backdrop;
+            vk->glass.valid = 1;
+        }
         if (shapes)
             remember_batch(vk, vertices, count);
         if (result)
@@ -1101,18 +1349,97 @@ static VkResult readback(nui_vk *vk, uint32_t width, uint32_t height,
 VkResult nui_vk_readback(nui_vk *vk, uint32_t width, uint32_t height,
                         const nui_vk_vertex *vertices, uint32_t count, const void **pixels)
 {
-    return readback(vk, width, height, vertices, count, pixels, 0, 1, NULL);
+    return readback(vk, width, height, vertices, count, pixels, 0, 1, NULL, 0);
 }
 
 VkResult nui_vk_read_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height,
                               const nui_vk_shape_v1 *shapes, uint32_t count, const void **pixels)
 {
-    return readback(vk, width, height, shapes, count, pixels, 1, 1, NULL);
+    return readback(vk, width, height, shapes, count, pixels, 1, 1, NULL, 0);
+}
+
+uint32_t nui_vk_draw_calls(const nui_vk *vk)
+{
+    return vk ? vk->draw_calls : 0;
 }
 
 VkResult nui_vk_read_shapes_damage_v1(nui_vk *vk, uint32_t width, uint32_t height,
     const nui_vk_shape_v1 *shapes, uint32_t count, VkBool32 force_full,
     const void **pixels, nui_vk_damage_v1 *damage)
 {
-    return readback(vk, width, height, shapes, count, pixels, 1, force_full, damage);
+    return readback(vk, width, height, shapes, count, pixels, 1, force_full, damage, 0);
+}
+
+
+VkResult nui_vk_read_glass_v1(nui_vk *vk, uint32_t width, uint32_t height,
+    const nui_vk_shape_v1 *shapes, uint32_t count, uint32_t backdrop, VkBool32 force_full,
+    const void **pixels, nui_vk_damage_v1 *damage)
+{
+    if (!backdrop || backdrop >= count || backdrop > 262144)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    return readback(vk, width, height, shapes, count, pixels, 1, force_full, damage, backdrop);
+}
+
+
+VkResult nui_vk_load_msdf(nui_vk *vk, uint32_t width, uint32_t height, const uint8_t *rgba)
+{
+    if (!vk || !vk->offscreen || !width || !height || width > 2048 || height > 2048 ||
+        !rgba || vk->atlas.image)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkExtent2D extent = {width, height};
+    VkResult status = make_sampled_image(vk, &vk->atlas, extent, VK_FORMAT_R8G8B8A8_UNORM,
+                                         VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    vertex_buffer upload = {0};
+    VkDeviceSize bytes = (VkDeviceSize)width * height * 4;
+    if (status == VK_SUCCESS)
+        status = reserve_buffer(vk, &upload, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    if (status == VK_SUCCESS) {
+        memcpy(upload.mapped, rgba, (size_t)bytes);
+        if (!upload.coherent) {
+            VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                         .memory = upload.memory, .size = VK_WHOLE_SIZE};
+            status = vkFlushMappedMemoryRanges(vk->device, 1, &range);
+        }
+    }
+    if (status == VK_SUCCESS)
+        status = vkResetCommandBuffer(vk->command, 0);
+    VkCommandBufferBeginInfo begin = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    };
+    if (status == VK_SUCCESS)
+        status = vkBeginCommandBuffer(vk->command, &begin);
+    if (status == VK_SUCCESS) {
+        VkImageMemoryBarrier barrier = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = vk->atlas.image, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}
+        };
+        vkCmdPipelineBarrier(vk->command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, NULL, 0, NULL, 1, &barrier);
+        VkBufferImageCopy region = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                    .imageExtent = {width, height, 1}};
+        vkCmdCopyBufferToImage(vk->command, upload.buffer, vk->atlas.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               1, &region);
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vkCmdPipelineBarrier(vk->command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 0, NULL, 0, NULL, 1, &barrier);
+        status = vkEndCommandBuffer(vk->command);
+    }
+    if (status == VK_SUCCESS) {
+        VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                               .commandBufferCount = 1, .pCommandBuffers = &vk->command};
+        status = vkQueueSubmit(vk->queue, 1, &submit, VK_NULL_HANDLE);
+        if (status == VK_SUCCESS)
+            status = vkQueueWaitIdle(vk->queue);
+    }
+    destroy_buffer(vk->device, &upload);
+    if (status == VK_SUCCESS) {
+        destroy_glass(vk);
+        vk->retained = 0;
+    }
+    return status;
 }

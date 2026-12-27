@@ -20,9 +20,13 @@ typedef struct {
     nui_handle id;
     nui_kind kind;
     uint32_t parent, first, last, next, prev;
+    uint32_t paint_first, paint_last, paint_next, paint_prev;
+    uint32_t row_span, column_span, row_tracks, column_tracks, sticky;
+    int32_t z_index;
+    nui_track rows[NUI_TRACKS], columns[NUI_TRACKS];
     nui_layout_options layout;
     nui_style style;
-    char *text;
+    char text[NUI_TEXT_LIMIT + 1];
     uint32_t bytes, caret, anchor;
     uint32_t label_bytes;
     char label[NUI_ACCESS_LABEL_LIMIT + 1u];
@@ -35,6 +39,9 @@ typedef struct {
     float value, scroll_limit, scroll_target, overshoot;
     uint64_t scroll_epoch;
     nui_motion hover, pressed, focus, enabled, motion, scroll;
+    float graph[NUI_GRAPH_SAMPLES], glow_spread;
+    uint64_t burst_start, shimmer_start;
+    uint32_t graph_count, glow_color, burst_duration, burst_seed, shimmer_duration;
 } nui_node;
 
 struct nui_context {
@@ -44,7 +51,8 @@ struct nui_context {
     float scale, width, height;
     nui_text_metrics measure;
     void *metrics_user;
-    uint64_t revision;
+    uint64_t revision, identity;
+    nui_insets safe;
     uint32_t layout_dirty;
     nui_event events[NUI_EVENTS];
     uint32_t event_read, event_count;
@@ -56,7 +64,7 @@ struct nui_context {
     float caret_alpha;
     nui_motion theme_motion;
     nui_tokens tokens;
-    uint32_t custom_tokens;
+    uint32_t custom_tokens, power_save;
 };
 
 uint32_t nui_slot(const nui_context *ui, nui_handle handle);

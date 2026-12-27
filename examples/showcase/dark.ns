@@ -1,3 +1,3 @@
 Seçim: UI'daki Değer.
-Seçim = 1000 ise { 0 >> UI'daki TemaYaz. }
-Seçim = 0 ise { 1 >> UI'daki TemaYaz. }
+Seçim = 1000 ise { 0 >> UI'daki Tema Yaz. }
+Seçim = 0 ise { 1 >> UI'daki Tema Yaz. }

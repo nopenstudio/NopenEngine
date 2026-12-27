@@ -1,7 +1,7 @@
 Tıklama: UI'daki Olay.
 Sayı: UI'daki Durum.
 Tıklama = 1 ise {
-    Sayı = 0 ise { "İlk tıklama" >> UI'daki MetinYaz. }
-    Sayı = 1 ise { "İkinci tıklama" >> UI'daki MetinYaz. }
-    1 >> UI'daki DurumYaz.
+    Sayı = 0 ise { "İlk tıklama" >> UI'daki Metin Yaz. }
+    Sayı = 1 ise { "İkinci tıklama" >> UI'daki Metin Yaz. }
+    1 >> UI'daki Durum Yaz.
 }

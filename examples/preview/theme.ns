@@ -1,3 +1,3 @@
 Geçerli: UI'daki Tema.
-Geçerli = 0 ise { 1 >> UI'daki TemaYaz. }
-Geçerli = 1 ise { 0 >> UI'daki TemaYaz. }
+Geçerli = 0 ise { 1 >> UI'daki Tema Yaz. }
+Geçerli = 1 ise { 0 >> UI'daki Tema Yaz. }

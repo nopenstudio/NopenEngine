@@ -57,12 +57,12 @@ void orbit_notes_load(orbit_host *a)
     char row[ORBIT_NOTE_BYTES+4];
     while (a->note_count<ORBIT_NOTES && fgets(row,sizeof(row),file)) {
         size_t bytes=strlen(row);
-        if (bytes<4 || row[bytes-1]!='\n' || row[1]!='\t' || (row[0]!='0' && row[0]!='1') ||
+        if (bytes<4 || row[bytes-1]!='\n' || row[1]!='\t' || (row[0]<'0' || row[0]>'2') ||
             !nui_utf8_line(row+2,(uint32_t)bytes-3))
             continue;
         row[bytes-1]=0;
         orbit_note *note=&a->notes[a->note_count++];
-        note->done=(unsigned)(row[0]=='1');
+        note->done=(unsigned)(row[0]-'0');
         memcpy(note->text,row+2,bytes-2);
     }
     fclose(file);
@@ -74,7 +74,7 @@ void orbit_notes_sync(orbit_host *a)
         struct npi_message nearest={.op=ORBIT_NOTE_SNAPSHOT,.a=row};
         if (row<a->note_count) {
             const orbit_note *note=&a->notes[a->note_count-row-1];
-            nearest.b=note->done;
+            nearest.b=note->done==1;
             const char *text=note->text;
             unsigned bytes=(unsigned)strlen(text);
             if (bytes>=sizeof(nearest.text)) {
@@ -103,15 +103,23 @@ void orbit_note_fragment(orbit_host *a,const struct npi_message *packet)
     a->note_pending+=bytes;
     if (a->note_pending!=packet->a || !nui_utf8_line(a->note_input,packet->a))
         return;
-    a->note_input[packet->a]=0;
+    orbit_note_add(a, a->note_input, packet->a);
+    a->note_pending = 0;
+}
+
+void orbit_note_add(orbit_host *a, const char *text, uint32_t bytes)
+{
+    if (!bytes || bytes > ORBIT_NOTE_BYTES || !nui_utf8_line(text, bytes))
+        return;
     if (a->note_count==ORBIT_NOTES) {
         memmove(a->notes,a->notes+1,(ORBIT_NOTES-1)*sizeof(a->notes[0]));
         --a->note_count;
     }
     orbit_note *note=&a->notes[a->note_count++];
-    memcpy(note->text,a->note_input,packet->a+1);
-    note->done=0;
-    a->note_pending=0;
+    memcpy(note->text, text, bytes);
+    note->text[bytes] = 0;
+    note->done = 0;
+    a->note_scroll = 0;
     persist(a);
     orbit_notes_sync(a);
     a->model.changed=1;
@@ -121,10 +129,22 @@ void orbit_note_toggle(orbit_host *a,unsigned row)
 {
     if (row+a->note_scroll>=a->note_count)
         return;
-    a->notes[a->note_count-row-a->note_scroll-1].done^=1;
+    orbit_note *note = &a->notes[a->note_count-row-a->note_scroll-1];
+    note->done = note->done == 1 ? 0 : 1;
     persist(a);
     orbit_notes_sync(a);
     a->model.changed=1;
+}
+
+void orbit_note_active(orbit_host *a, unsigned row)
+{
+    if (row + a->note_scroll >= a->note_count)
+        return;
+    orbit_note *note = &a->notes[a->note_count - row - a->note_scroll - 1];
+    note->done = note->done == 2 ? 0 : 2;
+    persist(a);
+    orbit_notes_sync(a);
+    a->model.changed = 1;
 }
 
 static int folded(const char *s,char out[192])

@@ -2,11 +2,9 @@
 #include "utf8.h"
 
 #include <math.h>
-#include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static atomic_uint_fast64_t next_identity = 1;
 
 uint32_t nui_abi_version(void) { return NUI_ABI_VERSION; }
 
@@ -17,6 +15,16 @@ nui_status nui_create(uint32_t requested_abi, nui_context **out)
     nui_context *ui = calloc(1, sizeof(*ui));
     if (!ui)
         return NUI_NOMEM;
+    /* Seed context-local generations so allocator address reuse cannot revive handles. */
+    FILE *entropy = fopen("/dev/urandom", "rb");
+    size_t read = entropy ? fread(&ui->identity, sizeof(ui->identity), 1, entropy) : 0;
+    if (entropy)
+        fclose(entropy);
+    if (read != 1) {
+        free(ui);
+        return NUI_RUNTIME_ERROR;
+    }
+    ui->identity &= (UINT64_C(1) << 53) - 1;
     ui->scale = 1.0f;
     ui->revision = 1;
     *out = ui;
@@ -27,8 +35,6 @@ void nui_destroy(nui_context *ui)
 {
     if (!ui)
         return;
-    for (uint32_t index = 1; index < NUI_SLOTS; ++index)
-        free(ui->nodes[index].text);
     free(ui);
 }
 
@@ -71,14 +77,11 @@ nui_status nui_node_create(nui_context *ui, nui_kind kind, nui_handle *out)
     for (uint32_t slot = 1; slot < NUI_SLOTS; ++slot) {
         if (ui->nodes[slot].id)
             continue;
-        uint_fast64_t id = atomic_load_explicit(&next_identity, memory_order_relaxed);
-        do {
-            if (id > INT64_MAX / NUI_SLOTS)
-                return NUI_LIMIT;
-        } while (!atomic_compare_exchange_weak_explicit(&next_identity, &id, id + 1,
-                                                        memory_order_relaxed, memory_order_relaxed));
+        const uint64_t mask = (UINT64_C(1) << 53) - 1;
+        ui->identity = (ui->identity + 1) & mask;
         nui_node *node = &ui->nodes[slot];
-        node->id = id * NUI_SLOTS + slot;
+        node->id = ui->identity * NUI_SLOTS + slot;
+        node->row_span = node->column_span = 1;
         node->kind = kind;
         node->layout.rows = node->layout.columns = 1;
         *out = node->id;
@@ -105,7 +108,6 @@ static void destroy_tree(nui_context *ui, uint32_t index)
         ui->capture = 0;
     if (ui->drag_scroll == index)
         ui->drag_scroll = ui->drag_started = 0;
-    free(node->text);
     *node = (nui_node){0};
 }
 
@@ -173,7 +175,8 @@ nui_status nui_append(nui_context *ui, nui_handle parent_handle, nui_handle chil
         (parent->kind == NUI_SPLIT && parent->child_count >= 2))
         return NUI_INVALID;
     if (parent->kind == NUI_GRID &&
-        (child->layout.row >= parent->layout.rows || child->layout.column >= parent->layout.columns))
+        (child->layout.row + child->row_span > parent->layout.rows ||
+         child->layout.column + child->column_span > parent->layout.columns))
         return NUI_INVALID;
     uint32_t ancestors = 0;
     for (uint32_t ix = p; ix; ix = ui->nodes[ix].parent) {
@@ -218,17 +221,23 @@ nui_status nui_set_layout(nui_context *ui, nui_handle handle, const nui_layout_o
         next.columns = 1;
     nui_node *node = &ui->nodes[index], *parent = &ui->nodes[node->parent];
     if (parent->kind == NUI_GRID &&
-        (next.row >= parent->layout.rows || next.column >= parent->layout.columns))
+        (next.row + node->row_span > parent->layout.rows ||
+         next.column + node->column_span > parent->layout.columns))
         return NUI_INVALID;
     if (node->kind == NUI_GRID)
         for (uint32_t child = node->first; child; child = ui->nodes[child].next)
-            if (ui->nodes[child].layout.row >= next.rows || ui->nodes[child].layout.column >= next.columns)
+            if (ui->nodes[child].layout.row + ui->nodes[child].row_span > next.rows ||
+                ui->nodes[child].layout.column + ui->nodes[child].column_span > next.columns)
                 return NUI_INVALID;
     const nui_layout_options *old = &node->layout;
     if (old->width != next.width || old->height != next.height || old->padding != next.padding ||
         old->gap != next.gap || old->grow != next.grow || old->direction != next.direction ||
         old->rows != next.rows || old->columns != next.columns || old->row != next.row ||
         old->column != next.column) {
+        if (old->rows != next.rows)
+            node->row_tracks = 0;
+        if (old->columns != next.columns)
+            node->column_tracks = 0;
         node->layout = next;
         nui_invalidate(ui, 1);
     }
@@ -284,16 +293,9 @@ nui_status nui_set_text(nui_context *ui, nui_handle handle, const char *text, ui
         return NUI_INVALID;
     if (node->bytes == bytes && (!bytes || !memcmp(text, node->text, bytes)))
         return NUI_OK;
-    char *copy = NULL;
-    if (bytes) {
-        copy = malloc(bytes + 1);
-        if (!copy)
-            return NUI_NOMEM;
-        memcpy(copy, text, bytes);
-        copy[bytes] = 0;
-    }
-    free(node->text);
-    node->text = copy;
+    if (bytes)
+        memmove(node->text, text, bytes);
+    node->text[bytes] = 0;
     node->bytes = node->caret = node->anchor = bytes;
     if (ui->focus == index)
         ui->preedit_bytes = 0;
@@ -420,5 +422,77 @@ nui_status nui_get_selection(const nui_context *ui, nui_handle handle, uint32_t 
         return NUI_INVALID;
     *start = node->caret < node->anchor ? node->caret : node->anchor;
     *end = node->caret > node->anchor ? node->caret : node->anchor;
+    return NUI_OK;
+}
+
+
+static int valid_tracks(const nui_track *tracks, uint32_t count)
+{
+    for (uint32_t i = 0; tracks && i < count; ++i)
+        if (tracks[i].unit > NUI_TRACK_FR || !valid_dimension(tracks[i].size) ||
+            (tracks[i].unit == NUI_TRACK_FR && tracks[i].size == 0))
+            return 0;
+    return 1;
+}
+
+nui_status nui_grid_tracks(nui_context *ui, nui_handle handle, const nui_track *rows,
+                           const nui_track *columns)
+{
+    uint32_t index = nui_slot(ui, handle);
+    if (!index)
+        return NUI_INVALID_HANDLE;
+    nui_node *node = &ui->nodes[index];
+    if (node->kind != NUI_GRID || !valid_tracks(rows, node->layout.rows) ||
+        !valid_tracks(columns, node->layout.columns))
+        return NUI_INVALID;
+    if (rows)
+        memcpy(node->rows, rows, node->layout.rows * sizeof(*rows));
+    if (columns)
+        memcpy(node->columns, columns, node->layout.columns * sizeof(*columns));
+    node->row_tracks = rows != NULL;
+    node->column_tracks = columns != NULL;
+    nui_invalidate(ui, 1);
+    return NUI_OK;
+}
+
+nui_status nui_grid_span(nui_context *ui, nui_handle handle, uint32_t rows, uint32_t columns)
+{
+    uint32_t index = nui_slot(ui, handle);
+    if (!index)
+        return NUI_INVALID_HANDLE;
+    nui_node *node = &ui->nodes[index], *parent = &ui->nodes[node->parent];
+    if (!rows || !columns || rows > NUI_TRACKS || columns > NUI_TRACKS ||
+        (parent->kind == NUI_GRID &&
+         (node->layout.row + rows > parent->layout.rows || node->layout.column + columns > parent->layout.columns)))
+        return NUI_INVALID;
+    node->row_span = rows;
+    node->column_span = columns;
+    nui_invalidate(ui, 1);
+    return NUI_OK;
+}
+
+nui_status nui_layer(nui_context *ui, nui_handle handle, int32_t z_index, uint32_t sticky)
+{
+    uint32_t index = nui_slot(ui, handle);
+    if (!index)
+        return NUI_INVALID_HANDLE;
+    if (sticky > 1)
+        return NUI_INVALID;
+    ui->nodes[index].z_index = z_index;
+    ui->nodes[index].sticky = sticky;
+    nui_invalidate(ui, 1);
+    return NUI_OK;
+}
+
+nui_status nui_safe_area(nui_context *ui, const nui_insets *insets)
+{
+    if (!ui)
+        return NUI_INVALID;
+    nui_insets value = insets ? *insets : (nui_insets){0};
+    if (!valid_dimension(value.left) || !valid_dimension(value.top) ||
+        !valid_dimension(value.right) || !valid_dimension(value.bottom))
+        return NUI_INVALID;
+    ui->safe = value;
+    nui_invalidate(ui, 1);
     return NUI_OK;
 }

@@ -249,7 +249,17 @@ uint32_t nui_animate(nui_context *ui, uint64_t now)
     uint32_t active = ui->theme_motion.duration != 0;
     for (uint32_t slot = 1; slot < NUI_SLOTS; ++slot) {
         nui_node *node = &ui->nodes[slot];
-        if (!node->id || (!node->modern.version && node->kind <= NUI_TEXTBOX))
+        if (!node->id)
+            continue;
+        if (node->burst_duration || node->shimmer_duration) {
+            if (node->burst_duration && now - node->burst_start >= node->burst_duration)
+                node->burst_duration = 0;
+            if (node->shimmer_duration && now - node->shimmer_start >= node->shimmer_duration)
+                node->shimmer_duration = 0;
+            active |= node->burst_duration != 0 || node->shimmer_duration != 0;
+            repaint = 1;
+        }
+        if (!node->modern.version && node->kind <= NUI_TEXTBOX)
             continue;
         int fresh = !node->initialized, tween = init || fresh;
         node->initialized = 1;
@@ -347,4 +357,95 @@ void nui_get_tokens(const nui_context *ui, nui_tokens *out)
         mix(dark.muted, light.muted, t), mix(dark.line, light.line, t),
         mix(dark.on_accent, light.on_accent, t)
     };
+}
+
+
+nui_status nui_visual_read(const nui_context *ui, nui_handle handle, nui_visual *out)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (!out)
+        return NUI_INVALID;
+    const nui_node *node = &ui->nodes[slot];
+    *out = (nui_visual){
+        .spread = node->glow_spread, .glow = node->glow_color, .graph_count = node->graph_count,
+        .shimmer = node->shimmer_duration ? (float)(ui->now - node->shimmer_start) / node->shimmer_duration : -1,
+        .burst_start = node->burst_start, .burst_duration = node->burst_duration,
+        .burst_seed = node->burst_seed, .now = ui->now, .power_save = ui->power_save
+    };
+    memcpy(out->graph, node->graph, node->graph_count * sizeof(float));
+    return NUI_OK;
+}
+
+nui_status nui_glow(nui_context *ui, nui_handle handle, uint32_t color, float spread)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (!isfinite(spread) || spread < 0 || spread > 32)
+        return NUI_INVALID;
+    nui_node *node = &ui->nodes[slot];
+    if (node->glow_color != color || node->glow_spread != spread) {
+        node->glow_color = color;
+        node->glow_spread = spread;
+        nui_invalidate(ui, 0);
+    }
+    return NUI_OK;
+}
+
+nui_status nui_graph_push(nui_context *ui, nui_handle handle, float value)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (!isfinite(value) || value < 0 || value > 1)
+        return NUI_INVALID;
+    nui_node *node = &ui->nodes[slot];
+    if (node->graph_count && node->graph[node->graph_count - 1] == value)
+        return NUI_OK;
+    if (node->graph_count == NUI_GRAPH_SAMPLES) {
+        memmove(node->graph, node->graph + 1, (NUI_GRAPH_SAMPLES - 1) * sizeof(float));
+        --node->graph_count;
+    }
+    node->graph[node->graph_count++] = value;
+    nui_invalidate(ui, 0);
+    return NUI_OK;
+}
+
+nui_status nui_burst(nui_context *ui, nui_handle handle, uint32_t milliseconds, uint32_t seed)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (milliseconds < 250 || milliseconds > 450)
+        return NUI_INVALID;
+    nui_node *node = &ui->nodes[slot];
+    node->burst_duration = milliseconds;
+    node->burst_start = ui->now;
+    node->burst_seed = seed;
+    nui_invalidate(ui, 0);
+    return NUI_OK;
+}
+
+nui_status nui_shimmer(nui_context *ui, nui_handle handle, uint32_t milliseconds)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (!milliseconds || milliseconds > 3000)
+        return NUI_INVALID;
+    nui_node *node = &ui->nodes[slot];
+    node->shimmer_duration = milliseconds;
+    node->shimmer_start = ui->now;
+    nui_invalidate(ui, 0);
+    return NUI_OK;
+}
+
+void nui_power_save(nui_context *ui, uint32_t enabled)
+{
+    if (ui && ui->power_save != (enabled != 0)) {
+        ui->power_save = enabled != 0;
+        nui_invalidate(ui, 0);
+    }
 }

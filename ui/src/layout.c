@@ -70,15 +70,46 @@ static float text_width(const nui_context *ui, const nui_node *node, float font_
     return isfinite(width) ? fminf(NUI_DIMENSION_LIMIT, fmaxf(0, width)) : 0;
 }
 
+static void contain_span(float *sizes, const nui_track *tracks, uint32_t start,
+                         uint32_t count, float desired, float gap)
+{
+    float available = gap * (count - 1);
+    uint32_t flexible = 0;
+    for (uint32_t i = start; i < start + count; ++i) {
+        available += sizes[i];
+        flexible += !tracks || tracks[i].unit == NUI_TRACK_AUTO;
+    }
+    if (!flexible || desired <= available)
+        return;
+    float growth = (desired - available) / flexible;
+    for (uint32_t i = start; i < start + count; ++i)
+        if (!tracks || tracks[i].unit == NUI_TRACK_AUTO)
+            sizes[i] += growth;
+}
+
 static void track_sizes(const nui_context *ui, const nui_node *node, float *rows, float *columns)
 {
-    for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
-        const nui_node *item = &ui->nodes[child];
-        if (item->modern.flags & NUI_HIDDEN)
-            continue;
-        rows[item->layout.row] = fmaxf(rows[item->layout.row], item->desired.height);
-        columns[item->layout.column] = fmaxf(columns[item->layout.column], item->desired.width);
-    }
+    const nui_track *row_tracks = node->row_tracks ? node->rows : NULL;
+    const nui_track *column_tracks = node->column_tracks ? node->columns : NULL;
+    for (uint32_t i = 0; row_tracks && i < node->layout.rows; ++i)
+        if (row_tracks[i].unit == NUI_TRACK_PX)
+            rows[i] = row_tracks[i].size;
+    for (uint32_t i = 0; column_tracks && i < node->layout.columns; ++i)
+        if (column_tracks[i].unit == NUI_TRACK_PX)
+            columns[i] = column_tracks[i].size;
+    /* Establish intrinsic sizes before attributing spanning content to tracks. */
+    for (uint32_t pass = 0; pass < 2; ++pass)
+        for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
+            const nui_node *item = &ui->nodes[child];
+            if (item->modern.flags & NUI_HIDDEN)
+                continue;
+            if ((item->row_span > 1) == pass)
+                contain_span(rows, row_tracks, item->layout.row, item->row_span,
+                             item->desired.height, node->layout.gap);
+            if ((item->column_span > 1) == pass)
+                contain_span(columns, column_tracks, item->layout.column, item->column_span,
+                             item->desired.width, node->layout.gap);
+        }
 }
 
 static float track_sum(const float *tracks, uint32_t count)
@@ -112,6 +143,10 @@ static void measure(nui_context *ui, uint32_t index, nui_size available)
     float height = layout->height > 0 ? fminf(available.height, layout->height) : available.height;
     float padding = layout->padding;
     nui_size inner = {fmaxf(0, width - 2 * padding), fmaxf(0, height - 2 * padding)};
+    if (index == ui->root) {
+        inner.width = fmaxf(0, inner.width - ui->safe.left - ui->safe.right);
+        inner.height = fmaxf(0, inner.height - ui->safe.top - ui->safe.bottom);
+    }
     nui_size wanted = {0};
     if (nui_textual(node->kind)) {
         const float roles[] = {16, 34, 22, 13};
@@ -248,21 +283,29 @@ static void arrange_stack(nui_context *ui, nui_node *node, nui_rect inner, nui_r
             box.y += cursor;
             box.height = length;
         }
+        if (node->kind == NUI_SCROLLVIEW && item->sticky)
+            box.y = fmaxf(box.y, inner.y);
         arrange_child(ui, child, box, clip, !horizontal, horizontal);
         cursor += length + gap;
     }
 }
 
-static void distribute(float *tracks, float *offsets, uint32_t count, float gap, float available)
+static void distribute(float *tracks, float *offsets, const nui_track *spec,
+                       uint32_t count, float gap, float available)
 {
     float total = track_sum(tracks, count);
     float room = fmaxf(0, available - gap * (count - 1));
-    float shrink = total > room ? room / total : 1;
-    float extra = fmaxf(0, room - total) / count;
+    float shrink = !spec && total > room ? room / total : 1;
+    float weight = spec ? 0 : (float)count;
+    for (uint32_t i = 0; spec && i < count; ++i)
+        if (spec[i].unit == NUI_TRACK_FR)
+            weight += spec[i].size;
+    float extra = weight > 0 ? fmaxf(0, room - total) / weight : 0;
     float offset = 0;
     for (uint32_t index = 0; index < count; ++index) {
         offsets[index] = offset;
-        tracks[index] = fminf(fmaxf(0, available - offset), tracks[index] * shrink + extra);
+        float part = !spec ? 1 : spec[index].unit == NUI_TRACK_FR ? spec[index].size : 0;
+        tracks[index] = fminf(fmaxf(0, available - offset), tracks[index] * shrink + part * extra);
         offset += tracks[index] + gap;
     }
 }
@@ -275,12 +318,43 @@ static void arrange_grid(nui_context *ui, const nui_node *node, nui_rect inner, 
     track_sizes(ui, node, rows, columns);
     float xgap = layout->columns > 1 ? fminf(layout->gap, inner.width / (layout->columns - 1)) : 0;
     float ygap = layout->rows > 1 ? fminf(layout->gap, inner.height / (layout->rows - 1)) : 0;
-    distribute(columns, xs, layout->columns, xgap, inner.width);
-    distribute(rows, ys, layout->rows, ygap, inner.height);
+    distribute(columns, xs, node->column_tracks ? node->columns : NULL, layout->columns, xgap, inner.width);
+    distribute(rows, ys, node->row_tracks ? node->rows : NULL, layout->rows, ygap, inner.height);
     for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
         uint32_t row = ui->nodes[child].layout.row, column = ui->nodes[child].layout.column;
-        nui_rect box = {inner.x + xs[column], inner.y + ys[row], columns[column], rows[row]};
+        uint32_t end_row = row + ui->nodes[child].row_span - 1;
+        uint32_t end_column = column + ui->nodes[child].column_span - 1;
+        nui_rect box = {inner.x + xs[column], inner.y + ys[row],
+                        xs[end_column] + columns[end_column] - xs[column],
+                        ys[end_row] + rows[end_row] - ys[row]};
         arrange_child(ui, child, box, clip, 1, 1);
+    }
+}
+
+static int layer_after(const nui_node *a, const nui_node *b)
+{
+    return a->sticky == b->sticky ? a->z_index > b->z_index : a->sticky > b->sticky;
+}
+
+static void order_paint(nui_context *ui, nui_node *parent)
+{
+    parent->paint_first = parent->paint_last = 0;
+    for (uint32_t i = parent->first; i; i = ui->nodes[i].next) {
+        nui_node *node = &ui->nodes[i];
+        uint32_t previous = parent->paint_last;
+        while (previous && layer_after(&ui->nodes[previous], node))
+            previous = ui->nodes[previous].paint_prev;
+        uint32_t next = previous ? ui->nodes[previous].paint_next : parent->paint_first;
+        node->paint_prev = previous;
+        node->paint_next = next;
+        if (previous)
+            ui->nodes[previous].paint_next = i;
+        else
+            parent->paint_first = i;
+        if (next)
+            ui->nodes[next].paint_prev = i;
+        else
+            parent->paint_last = i;
     }
 }
 
@@ -291,6 +365,15 @@ static void arrange(nui_context *ui, uint32_t index, nui_rect bounds, nui_rect c
     node->parent_clip = clip;
     node->clip = nui_intersect(bounds, clip);
     nui_rect inner = inset(bounds, node->layout.padding);
+    if (index == ui->root) {
+        float left = fminf(inner.width, ui->safe.left);
+        float top = fminf(inner.height, ui->safe.top);
+        inner.x += left;
+        inner.y += top;
+        inner.width = fmaxf(0, inner.width - left - ui->safe.right);
+        inner.height = fmaxf(0, inner.height - top - ui->safe.bottom);
+    }
+    order_paint(ui, node);
     clip = nui_intersect(inner, node->clip);
     if (stack_kind(node->kind))
         arrange_stack(ui, node, inner, clip);
@@ -331,7 +414,7 @@ static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit
     nui_paint_item item = {
         .bounds = node->bounds, .clip = node->clip,
         .style = nui_resolve_style(ui, index, 1), .kind = node->kind,
-        .text = node->text, .text_bytes = node->bytes, .caret_byte = node->caret,
+        .text = node->bytes ? node->text : NULL, .text_bytes = node->bytes, .caret_byte = node->caret,
         .preedit = focused ? ui->preedit : NULL,
         .preedit_bytes = focused ? ui->preedit_bytes : 0,
         .focused = focused
@@ -371,7 +454,7 @@ static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit
     } else {
         visit(user, &item);
     }
-    for (uint32_t child = node->first; child; child = ui->nodes[child].next)
+    for (uint32_t child = node->paint_first; child; child = ui->nodes[child].paint_next)
         paint(ui, child, visit, visit_v2, visit_v3, user);
 }
 

@@ -43,8 +43,52 @@ static void inspect(void *user,const nui_paint_item_v3 *entry)
         state->clipped=entry->rounded_count>0;
 }
 
+static void phase_one_layout(void)
+{
+    nui_context *ui;
+    CHECK(nui_create(NUI_ABI_VERSION, &ui) == NUI_OK);
+    nui_handle root = add(ui, 0, NUI_GRID, (nui_layout_options){.rows=2,.columns=4,.gap=8});
+    nui_track rows[] = {{NUI_TRACK_PX, 45}, {NUI_TRACK_FR, 1}};
+    nui_track cols[] = {{NUI_TRACK_PX, 40}, {NUI_TRACK_AUTO, 0}, {NUI_TRACK_FR, 1}, {NUI_TRACK_FR, 2}};
+    CHECK(nui_grid_tracks(ui, root, rows, cols) == NUI_OK);
+    CHECK(nui_safe_area(ui, &(nui_insets){10, 12, 14, 16}) == NUI_OK);
+    add(ui, root, NUI_PANEL, (nui_layout_options){.column=1,.width=48});
+    nui_handle first = add(ui, root, NUI_BUTTON, (nui_layout_options){.row=1,.column=2});
+    nui_handle second = add(ui, root, NUI_BUTTON, (nui_layout_options){.row=1,.column=2});
+    CHECK(nui_grid_span(ui, first, 1, 2) == NUI_OK);
+    CHECK(nui_grid_span(ui, first, 2, 2) == NUI_INVALID);
+    CHECK(nui_layer(ui, first, 4, 0) == NUI_OK);
+    CHECK(nui_resize(ui, 400, 250, 1) == NUI_OK);
+    nui_rect bounds, narrow;
+    CHECK(nui_bounds(ui, first, &bounds) == NUI_OK && nui_bounds(ui, second, &narrow) == NUI_OK);
+    CHECK(bounds.x == 114 && bounds.y == 65 && bounds.width == 272 && bounds.height == 169);
+    CHECK(narrow.width == 88);
+    click(ui, 120, 71);
+    CHECK(event(ui, first, NUI_CLICK));
+    CHECK(nui_layer(ui, first, -2, 0) == NUI_OK);
+    click(ui, 120, 71);
+    CHECK(event(ui, second, NUI_CLICK));
+
+    CHECK(nui_node_destroy(ui, root) == NUI_OK);
+    root = add(ui, 0, NUI_SCROLLVIEW, (nui_layout_options){.gap=4});
+    first = add(ui, root, NUI_BUTTON, (nui_layout_options){.height=32});
+    CHECK(nui_layer(ui, first, 0, 1) == NUI_OK);
+    for (unsigned i = 0; i < 16; ++i)
+        add(ui, root, NUI_BUTTON, (nui_layout_options){.height=32});
+    nui_animate(ui, 1000);
+    CHECK(nui_scroll(ui, 60, 50, 160) == NUI_OK);
+    nui_animate(ui, 1225);
+    nui_animate(ui, 1475);
+    CHECK(nui_bounds(ui, first, &bounds) == NUI_OK && bounds.y == 12);
+    click(ui, 30, 25);
+    CHECK(event(ui, first, NUI_CLICK));
+    nui_destroy(ui);
+    puts("PASS Grid PX/AUTO/FR, span, safe insets, Z-index hit order and sticky header");
+}
+
 int main(void)
 {
+    phase_one_layout();
     nui_context *ui;
     CHECK(nui_create(NUI_ABI_VERSION,&ui)==NUI_OK);
     nui_handle root=add(ui,0,NUI_FLEX,(nui_layout_options){.padding=10,.gap=8});

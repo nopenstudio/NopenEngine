@@ -11,6 +11,10 @@ layout(location=8) flat in vec4 roundRadii1;
 layout(location=9) flat in vec4 roundBox2;
 layout(location=10) flat in vec4 roundRadii2;
 layout(location=0) out vec4 outputColor;
+#ifdef NUI_GLASS
+layout(set=0,binding=0) uniform sampler2D backdrop;
+layout(set=0,binding=1) uniform sampler2D glyphAtlas;
+#endif
 
 float roundedDistance(vec2 p, vec4 box, vec4 corners) {
     vec2 halfSize = box.zw * .5;
@@ -32,6 +36,51 @@ void main() {
         clipAlpha *= coverage(roundedDistance(pixel, roundBox1, roundRadii1));
     if (roundBox2.z > 0)
         clipAlpha *= coverage(roundedDistance(pixel, roundBox2, roundRadii2));
+#ifdef NUI_GLASS
+    if (radii.x == -7) {
+        vec2 local = (pixel - dimensions.xy) / dimensions.zw;
+        vec3 fields = texture(glyphAtlas, parameters.xy + local * parameters.zw).rgb;
+        float median = max(min(fields.r, fields.g), min(max(fields.r, fields.g), fields.b));
+        outputColor = vec4(top.rgb, top.a * clipAlpha * clamp((median - .5) * radii.y + .5, 0, 1));
+        return;
+    }
+    if (radii.x == -5) {
+        vec2 uv = pixel / dimensions.zw;
+        vec2 delta = vec2(1.5) / vec2(textureSize(backdrop, 0));
+        outputColor = .25 * (texture(backdrop, uv + delta) + texture(backdrop, uv - delta)
+            + texture(backdrop, uv + vec2(delta.x, -delta.y))
+            + texture(backdrop, uv + vec2(-delta.x, delta.y)));
+        return;
+    }
+    if (radii.x == -6) {
+        float dist = roundedDistance(pixel, dimensions, vec4(radii.y));
+        vec3 blurred = texture(backdrop, pixel / parameters.xy).rgb;
+        outputColor = vec4(mix(blurred, top.rgb, top.a), clipAlpha * coverage(dist));
+        return;
+    }
+#endif
+    if (radii.x == -2) {
+        vec2 p = pixel - dimensions.xy;
+        vec2 start = parameters.xy, line = parameters.zw - start;
+        float fraction = clamp(dot(p - start, line) / max(dot(line, line), .001), 0, 1);
+        float distance = length(p - start - line * fraction) - radii.y;
+        outputColor = vec4(top.rgb, top.a * clipAlpha * coverage(distance));
+        return;
+    }
+    if (radii.x == -3) {
+        vec2 p = pixel - dimensions.xy;
+        float edgeY = mix(parameters.x, parameters.y, p.x / dimensions.z);
+        float fade = 1 - p.y / dimensions.w;
+        outputColor = vec4(top.rgb, top.a * clipAlpha * fade * coverage(edgeY - p.y));
+        return;
+    }
+    if (radii.x == -4) {
+        vec2 uv = (pixel - dimensions.xy) / dimensions.zw;
+        float center = parameters.x * 1.8 - .4;
+        float stripe = max(0, 1 - abs(uv.x + uv.y * .22 - center) / .15);
+        outputColor = vec4(top.rgb, top.a * stripe * stripe * clipAlpha);
+        return;
+    }
     if (radii.x < 0) {
         outputColor = vec4(top.rgb, top.a * clipAlpha);
         return;
@@ -41,15 +90,24 @@ void main() {
     float inside = parameters.x > 0 ? coverage(dist + parameters.x) : outside;
     float gradient = clamp((pixel.y - dimensions.y) / dimensions.w, 0, 1);
     vec4 surface = mix(top, bottom, gradient);
-    surface.rgb = mix(surface.rgb, vec3(1), parameters.y * exp(-max(0, pixel.y - dimensions.y) * .85));
+    float shine = exp(-max(0, pixel.y - dimensions.y) * .85);
+    float innerEdge = exp(-abs(dist + 1.1) * 1.4);
+    surface.rgb = mix(surface.rgb, vec3(1), parameters.y * max(shine, .55 * innerEdge));
     float fillAlpha = surface.a * inside;
     float edgeAlpha = edge.a * max(0, outside - inside);
+    if (parameters.w < 0) {
+        float gaussian = max(0, dist) / parameters.z;
+        outputColor = vec4(edge.rgb, edge.a * exp(-.5 * gaussian * gaussian) * clipAlpha);
+        return;
+    }
     float shadowAlpha = 0;
     if (parameters.z > 0) {
         float sigma = parameters.z;
         float sd = roundedDistance(pixel - vec2(0, sigma * .75), dimensions, radii);
         float gaussian = max(0, sd + .35) / sigma;
-        shadowAlpha = parameters.w * exp(-.5 * gaussian * gaussian);
+        float contact = max(0, dist) / max(.5, sigma * .45);
+        shadowAlpha = parameters.w * (.74 * exp(-.5 * gaussian * gaussian)
+                                     + .26 * exp(-.5 * contact * contact));
     }
     float shaded = shadowAlpha * (1 - fillAlpha - edgeAlpha);
     float alpha = fillAlpha + edgeAlpha + shaded;
