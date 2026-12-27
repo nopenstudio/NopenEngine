@@ -1,0 +1,72 @@
+#ifndef NOPENUI_MODERN_H
+#define NOPENUI_MODERN_H
+#include "nopenui/ui.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NUI_MODERN_VERSION 1u
+#define NUI_PLACEHOLDER_LIMIT 96u
+
+enum {
+    NUI_TONE_AUTO, NUI_TONE_CANVAS, NUI_TONE_SURFACE, NUI_TONE_ELEVATED,
+    NUI_TONE_CARD, NUI_TONE_ACCENT, NUI_TONE_DANGER, NUI_TONE_SUCCESS, NUI_TONE_MUTED
+};
+enum { NUI_PRIMARY, NUI_SECONDARY, NUI_GHOST, NUI_DANGER };
+enum { NUI_BODY, NUI_DISPLAY, NUI_HEADING, NUI_LABEL };
+enum { NUI_ALIGN_STRETCH, NUI_ALIGN_START, NUI_ALIGN_CENTER, NUI_ALIGN_END };
+enum { NUI_GRADIENT = 1, NUI_HIGHLIGHT = 2, NUI_ROUND_CLIP = 4, NUI_DISABLED = 8, NUI_ELLIPSIS = 16, NUI_TEXT_START = 32, NUI_HIDDEN = 64 };
+
+typedef struct {
+    uint32_t version, tone, variant, typography, elevation, flags, align;
+    float corner[4]; /* top-left, top-right, bottom-right, bottom-left */
+    float shrink;    /* additive flex weight. 0 preserves the main-axis size */
+} nui_appearance;
+
+typedef struct {
+    uint32_t canvas, surface, elevated, card, accent, danger, success, text, muted, line, on_accent;
+} nui_tokens;
+
+typedef struct {
+    nui_rect bounds;
+    float corner[4];
+} nui_rounded_clip;
+
+typedef struct {
+    nui_paint_item_v2 base;
+    nui_handle handle;
+    nui_appearance appearance;
+    nui_style explicit_style;
+    nui_rounded_clip rounded[2];
+    nui_rect parent_clip;
+    const char *placeholder;
+    uint32_t placeholder_bytes, rounded_count, child_count, selected;
+    float hover, pressed, focus, enabled, value, scroll, scroll_limit, scrollbar, caret;
+} nui_paint_item_v3;
+typedef void (*nui_paint_visitor_v3)(void *, const nui_paint_item_v3 *);
+
+NUI_API nui_status nui_get_kind(const nui_context *, nui_handle, nui_kind *);
+NUI_API nui_status nui_set_appearance(nui_context *, nui_handle, const nui_appearance *);
+NUI_API nui_status nui_set_visible(nui_context *, nui_handle, uint32_t visible);
+NUI_API nui_status nui_set_placeholder(nui_context *, nui_handle, const char *, uint32_t bytes);
+/* Switch {0,1}, slider/progress [0,1], tabs 0-based integral child index.
+ * Setters do not publish input events. User changes publish NUI_VALUE_CHANGED. */
+NUI_API nui_status nui_set_value(nui_context *, nui_handle, float);
+NUI_API nui_status nui_get_animated_value(const nui_context *, nui_handle, float *);
+NUI_API nui_status nui_get_value(const nui_context *, nui_handle, float *);
+NUI_API nui_status nui_scroll(nui_context *, float pixel_x, float pixel_y, float delta_dip);
+NUI_API nui_status nui_visit_v3(nui_context *, nui_paint_visitor_v3, void *);
+
+/* Pump using a caller-owned monotonic millisecond clock. Zero means wait for
+ * input; a nonzero result requests a frame on the next display interval. */
+NUI_API uint32_t nui_animate(nui_context *, uint64_t monotonic_ms);
+/* Place a direct child of a Panel in parent-local DIP. NULL resets the override. */
+NUI_API nui_status nui_place(nui_context *, nui_handle, const nui_rect *);
+NUI_API nui_status nui_set_tokens(nui_context *, const nui_tokens *);
+NUI_API void nui_get_tokens(const nui_context *, nui_tokens *);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
