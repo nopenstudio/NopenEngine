@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "orbit.h"
 #include "utf8.h"
+#include "home_icons.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -17,6 +18,8 @@
 #define RED 0xe51926ffu
 #define CARD 0x14161dffu
 #define LINE 0x262a36ffu
+#define ICON_INK 0xa1a9beffu
+#define ICON_ACCENT 0xf17b84ffu
 
 enum { SIDE = 16, TOP = 81, GAP = 14, ROW_HEIGHT = 36 };
 static float sidebar(const orbit_host *a)
@@ -32,7 +35,8 @@ static nui_rect dashboard(const orbit_host *a)
 
 static float top_height(const orbit_host *a)
 {
-    return fminf(322, dashboard(a).height * .62f);
+    float height = dashboard(a).height;
+    return fminf(322, fminf(height * .62f, height - 154));
 }
 
 nui_rect orbit_home_list(const orbit_host *a)
@@ -55,6 +59,24 @@ static nui_rect performance(const orbit_host *a)
     return (nui_rect){grid.x + width + GAP, top, width, grid.height - top_height(a) - GAP};
 }
 
+static float sidebar_step(const orbit_host *a)
+{
+    return fminf(38, (dashboard(a).height - 126) / 7);
+}
+
+static nui_rect quick_area(const orbit_host *a)
+{
+    nui_rect graph = performance(a);
+    return (nui_rect){graph.x + graph.width + GAP + 12, graph.y + 44,
+                      graph.width - 24, graph.height - 56};
+}
+
+nui_rect orbit_home_launcher(const orbit_host *a)
+{
+    float dock = orbit_dock_width(a);
+    return (nui_rect){(a->width + dock) * .5f + 10, a->height - 65, 44, 40};
+}
+
 static void style(nui_context *ui, nui_handle item, uint32_t fill, uint32_t edge, float radius)
 {
     nui_set_style(ui, item, &(nui_style){
@@ -73,21 +95,22 @@ static nui_handle panel(nui_context *ui, nui_handle parent, nui_rect box, uint32
     return node;
 }
 
-static void text(nui_context *ui, nui_handle parent, float x, float y, float width, float height,
+static nui_handle text(nui_context *ui, nui_handle parent, float x, float y, float width, float height,
                  const char *label, float font, uint32_t color)
 {
     nui_handle node = orbit_item(ui, parent, NUI_TEXT, (nui_rect){x, y, width, height}, label, NUI_BODY, NUI_TONE_AUTO);
     nui_set_style(ui, node, &(nui_style){
         .mask = NUI_STYLE_FOREGROUND | NUI_STYLE_FONT_SIZE, .foreground = color, .font_size = font
     });
+    return node;
 }
 
-static void bar(nui_context *ui, nui_handle card, float x, float y, float width, float fraction)
+static void bar(nui_context *ui, nui_handle card, float x, float y, float width, float height, float fraction)
 {
     width = fmaxf(0, width);
-    panel(ui, card, (nui_rect){x, y, width, 5}, LINE, 0, 3);
+    panel(ui, card, (nui_rect){x, y, width, height}, LINE, 0, height * .5f);
     if (fraction > 0)
-        panel(ui, card, (nui_rect){x, y, width * fminf(1, fraction), 5}, RED, 0, 3);
+        panel(ui, card, (nui_rect){x, y, width * fminf(1, fraction), height}, RED, 0, height * .5f);
 }
 
 static const char *const links[] = {
@@ -174,6 +197,11 @@ static void disk_label(const orbit_host *a, char label[48])
         strcpy(label, "Bağlı değil");
         return;
     }
+    if (a->storage.total < UINT64_C(1073741824)) {
+        const double mib = 1048576.0;
+        snprintf(label, 48, "%.1f / %.0f MiB", a->storage.used / mib, a->storage.total / mib);
+        return;
+    }
     const double gib = 1073741824.0;
     snprintf(label, 48, "%.1f / %.1f GiB", (double)a->storage.used / gib, (double)a->storage.total / gib);
 }
@@ -189,12 +217,12 @@ static void navigation(orbit_host *a, nui_context *ui, nui_handle root)
     nui_handle nav = panel(ui, root, (nui_rect){SIDE, TOP, width, height}, CARD, LINE, 16);
     text(ui, nav, 16, 10, width - 27, 24, "Nopenium", 15, INK);
     text(ui, nav, 16, 33, width - 27, 19, "Kullanıcı", 12, MUTED);
-    float step = fminf(38, (height - 126) / 7);
+    float step = sidebar_step(a);
     float top = 60;
     for (unsigned i = 0; i < sizeof(links) / sizeof(*links); ++i) {
         if (i == a->home_room)
             panel(ui, nav, (nui_rect){10, top + 1, width - 20, step - 3}, RED, 0, 9);
-        text(ui, nav, 19, top, width - 28, step, links[i], 13, i == a->home_room ? INK : MUTED);
+        text(ui, nav, 41, top, width - 52, step, links[i], width < 165 ? 11 : 13, i == a->home_room ? INK : MUTED);
         top += step;
     }
     char label[48];
@@ -202,7 +230,7 @@ static void navigation(orbit_host *a, nui_context *ui, nui_handle root)
     text(ui, nav, 16, height - 63, width - 30, 17, "Diskler", 11, MUTED);
     text(ui, nav, 16, height - 47, width - 30, 19, "NOPEN_DATA", 12, INK);
     text(ui, nav, 16, height - 29, width - 30, 17, label, 11, MUTED);
-    bar(ui, nav, 16, height - 11, width - 32, disk_ratio(a));
+    bar(ui, nav, 16, height - 11, width - 32, 4, disk_ratio(a));
 }
 
 static nui_handle card(nui_context *ui, nui_handle grid, uint32_t row, uint32_t column, uint32_t span)
@@ -218,34 +246,38 @@ static nui_handle card(nui_context *ui, nui_handle grid, uint32_t row, uint32_t 
 
 static void hardware(orbit_host *a, nui_context *ui, nui_handle card, float width, float height)
 {
-    text(ui, card, 16, 10, width - 32, 32, "Donanım Durumu", 17, INK);
+    text(ui, card, 37, 10, width - 52, 32, "Donanım Durumu", 17, INK);
     const char *names[] = {"CPU", "Sıcaklık", "GPU", "RAM", "Ağ"};
     int values[] = {a->telemetry.cpu, a->telemetry.temperature, a->telemetry.gpu,
                     a->telemetry.ram_total_mib ? (int)(100.0 * a->telemetry.ram_used_mib / a->telemetry.ram_total_mib) : -1,
                     a->telemetry.network};
-    float step = (height - 50) / 5;
+    const float label_width = width < 270 ? 53 : 76;
+    const float value_width = width < 270 ? 67 : 120;
+    const float left = 16 + label_width, value_x = width - 16 - value_width;
+    float step = (height - 54) / 5;
     for (unsigned i = 0; i < 5; ++i) {
-        float y = 40 + i * step;
-        char value[56];
+        float y = 43 + i * step;
+        char value[48];
         if (values[i] < 0)
-            strcpy(value, "Ölçüm yok");
-        else if (i == 3)
+            strcpy(value, width < 270 ? "—" : "Ölçüm yok");
+        else if (i == 3 && width >= 270)
             snprintf(value, sizeof(value), "%u / %u MiB", a->telemetry.ram_used_mib, a->telemetry.ram_total_mib);
         else if (i == 4)
-            strcpy(value, values[i] ? "Bağlı" : "Bağlantı yok");
+            strcpy(value, values[i] ? "Bağlı" : width < 270 ? "Yok" : "Bağlantı yok");
         else
-            snprintf(value, sizeof(value), i == 1 ? "%d °C" : "%%%d", values[i]);
-        text(ui, card, 16, y, 73, step - 6, names[i], 12, INK);
-        text(ui, card, 92, y, width - 108, step - 6, value, 12, MUTED);
+            snprintf(value, sizeof(value), i == 1 ? "%d °C" : "%d%%", values[i]);
+        text(ui, card, 16, y, label_width, step, names[i], width < 270 ? 11 : 13, INK);
+        nui_handle reading = text(ui, card, value_x, y, value_width, step, value, width < 270 ? 10 : 12, MUTED);
+        nui_set_appearance(ui, reading, &(nui_appearance){.version = 1, .flags = NUI_TEXT_END | NUI_ELLIPSIS});
         float fraction = i == 4 ? (float)values[i] : values[i] * .01f;
-        bar(ui, card, 16, y + step - 6, width - 32, fraction);
+        bar(ui, card, left, y + step * .5f - 3, value_x - left - 10, 6, fraction);
     }
 }
 
 static void tasks(orbit_host *a, nui_context *ui, nui_handle card, float width)
 {
     float button = width < 250 ? 81 : 112;
-    text(ui, card, 16, 10, width - button - 28, 32, "Görev Listesi", width < 250 ? 14 : 17, INK);
+    text(ui, card, 37, 10, width - button - 45, 32, "Görev Listesi", width < 250 ? 12 : 17, INK);
     panel(ui, card, (nui_rect){width - button - 12, 12, button, 28}, 0x35191fff, 0x66222cff, 8);
     text(ui, card, width - button - 7, 12, button - 4, 28, width < 250 ? "+ Görev" : "+ Görev Ekle",
          12, INK);
@@ -274,18 +306,47 @@ static void tasks(orbit_host *a, nui_context *ui, nui_handle card, float width)
     }
 }
 
+static void quick_grid(orbit_host *a, nui_context *ui, nui_handle actions)
+{
+    const float gap = 8;
+    nui_rect area = quick_area(a);
+    nui_handle grid = orbit_item(ui, actions, NUI_GRID, (nui_rect){12, 44, area.width, area.height},
+                                 NULL, NUI_BODY, NUI_TONE_AUTO);
+    nui_set_layout(ui, grid, &(nui_layout_options){.rows = 2, .columns = 2, .gap = gap});
+    nui_track even[] = {{NUI_TRACK_FR, 1}, {NUI_TRACK_FR, 1}};
+    nui_grid_tracks(ui, grid, even, even);
+    float width = (area.width - gap) * .5f, height = (area.height - gap) * .5f;
+    for (unsigned i = 0; i < 4; ++i) {
+        nui_handle tile = card(ui, grid, i / 2, i % 2, 1);
+        style(ui, tile, (i == 0 && a->focus_mode) ? 0x46232dffu : 0x1b1e28ffu, 0x292c3affu, 9);
+        if (width < 81) {
+            const char *first[] = {"Odak", "Ekran", "Sistem", "Güncelle"};
+            const char *second[] = {"Modu", "Ayarları", "Ayarları", ""};
+            text(ui, tile, 5, height * .42f, width - 9, height * .25f, first[i], 9, INK);
+            text(ui, tile, 5, height * .70f, width - 9, height * .25f, second[i], 9, INK);
+        } else {
+            text(ui, tile, 11, height * .48f, width - 17, height * .42f, quick[i], 11, INK);
+        }
+    }
+}
+
 void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
 {
     /* Position the header and navigation over the background, then lay out the
        dashboard with six shared fraction columns and two independent rows. */
-    a->canvas.backdrop_end = panel(ui, root, (nui_rect){-(float)a->width * .35f, a->height * .51f, a->width * 1.22f, a->height},
-          0x150e17ffu, 0x23131dffu, a->height * .5f);
+    a->canvas.backdrop_end = a->canvas.wave_panel =
+        panel(ui, root, (nui_rect){0, 0, a->width, a->height}, 0x58162e4au, 0, 0);
     panel(ui, root, (nui_rect){16, 14, 33, 33}, RED, 0, 9);
-    text(ui, root, 26, 14, 22, 33, "N", 18, INK);
     text(ui, root, 59, 14, 150, 33, "NopenOS | Ev", 16, INK);
     text(ui, root, a->width * .5f - 70, 14, 148, 33, a->clock_label, 12, MUTED);
-    panel(ui, root, (nui_rect){a->width - 239, 15, 102, 31}, CARD, LINE, 15);
-    text(ui, root, a->width - 230, 15, 94, 31, (a->burst.duration || a->shimmer_duration) ? "Etkin" : "Boşta · 0 FPS", 11, MUTED);
+    panel(ui, root, (nui_rect){a->width - 283, 15, 102, 31}, CARD, LINE, 15);
+    text(ui, root, a->width - 274, 15, 94, 31, (a->burst.duration || a->shimmer_duration) ? "Etkin" : "Boşta · 0 FPS", 11, MUTED);
+    char battery[12];
+    if (a->battery_percent == MAGMA_ORBIT_UNKNOWN)
+        strcpy(battery, "—%");
+    else
+        snprintf(battery, sizeof(battery), "%d%%", a->battery_percent);
+    text(ui, root, a->width - 79, 15, 52, 31, battery, 12, INK);
     navigation(a, ui, root);
     if (a->home_room) {
         room_view(a, ui, root);
@@ -303,27 +364,32 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
         float wide = (area.width - GAP) * .5f, narrow = (area.width - 2 * GAP) / 3;
         hardware(a, ui, status, wide, top_height(a));
         tasks(a, ui, list, wide);
-        text(ui, storage, 15, 8, narrow - 25, 30, "Depolama", 15, INK);
+        text(ui, storage, 37, 8, narrow - 44, 30, "Depolama", 15, INK);
         text(ui, storage, 15, 43, narrow - 25, 22, "NOPEN_DATA", 12, INK);
         char label[48];
         disk_label(a, label);
-        text(ui, storage, 15, 66, narrow - 25, 24, label, 12, MUTED);
-        bar(ui, storage, 15, 95, narrow - 30, disk_ratio(a));
-        text(ui, graph, 15, 8, narrow - 25, 30, "Performans", 15, INK);
+        float lower_height = performance(a).height;
+        char usage[16];
+        if (a->storage.total)
+            snprintf(usage, sizeof(usage), "%.0f%%", disk_ratio(a) * 100);
+        else
+            strcpy(usage, "—%");
+        float usage_y = fminf(69, lower_height - 51);
+        text(ui, storage, 15, usage_y, narrow - 25, 27, usage, 21, INK);
+        bar(ui, storage, 15, usage_y + 30, narrow - 30, 10, disk_ratio(a));
+        if (lower_height >= 124)
+            text(ui, storage, 15, usage_y + 47, narrow - 25, 22, label, 12, MUTED);
+        text(ui, graph, 37, 8, narrow - 44, 30, "Performans", 15, INK);
         text(ui, graph, 15, 36, narrow - 25, 20, "CPU", 11, MUTED);
-        text(ui, actions, 15, 8, narrow - 25, 30, "Hızlı İşlemler", 15, INK);
-        float step = fminf(31, (performance(a).height - 38) / 4);
-        for (unsigned i = 0; i < 4; ++i) {
-            float y = 37 + i * step;
-            panel(ui, actions, (nui_rect){10, y, narrow - 20, step - 2}, (i == 0 && a->focus_mode) ? 0x52242effu : 0x1b1e28ffu, 0, 5);
-            text(ui, actions, 17, y, narrow - 28, step - 2, quick[i], 11, INK);
-        }
+        text(ui, actions, 37, 8, narrow - 44, 30, "Hızlı İşlemler", 15, INK);
+        quick_grid(a, ui, actions);
     }
     float dock_width = orbit_dock_width(a), cell = dock_width / 5;
     float x = (a->width - dock_width) * .5f, y = a->height - 65;
     nui_handle dock = panel(ui, root, (nui_rect){x, y - 5, dock_width, 50}, CARD, LINE, 18);
     a->canvas.glass_panel = dock;
     panel(ui, dock, (nui_rect){6, 5, cell - 12, 40}, RED, 0, 13);
+    panel(ui, root, orbit_home_launcher(a), CARD, LINE, 13);
     const char *names[] = {"Ev", "Nopenium", "Windows", "Android", "Üs"};
     for (unsigned i = 0; i < 5; ++i)
         text(ui, dock, i * cell + cell * .26f, 6, cell * .74f, 38, names[i], 13, i == 0 ? INK : MUTED);
@@ -332,7 +398,7 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
 static void icons(orbit_host *a, nui_rect screen)
 {
     preview_canvas *c = &a->canvas;
-    float x = a->width - 119, y = 30;
+    float x = a->width - 167, y = 30;
     /* Network arc, speaker, notification bell, battery and power. */
     const float strokes[][5] = {
         {0,-3,5,-7,0},{5,-7,11,-3,0},{3,0,5,-2,0},{5,-2,8,0,0},{5,3,6,3,0},
@@ -343,14 +409,44 @@ static void icons(orbit_host *a, nui_rect screen)
     };
     for (unsigned i = 0; i < sizeof(strokes) / sizeof(*strokes); ++i) {
         const float *p = strokes[i];
-        float left = x + p[4] * 22;
+        float left = x + p[4] * 24 + (p[4] == 4 ? 53 : 0);
         canvas_path(c, screen, left + p[0], y + p[1], left + p[2], y + p[3], 1.25f, MUTED);
     }
-    float w = orbit_dock_width(a), px = (a->width + w) * .5f - w / 5 + 14;
-    float py = a->height - 45;
-    canvas_path(c, screen, px, py - 4, px + 5, py, 1.25f, MUTED);
-    canvas_path(c, screen, px + 5, py, px, py + 4, 1.25f, MUTED);
-    canvas_path(c, screen, px + 6, py + 4, px + 11, py + 4, 1.25f, MUTED);
+    draw_home_icon(c, screen, &icon_mark, 24, 21, 17, 2.3f, INK);
+    const home_icon *const nav[] = {&icon_home, &icon_sync, &icon_document, &icon_photo,
+                                    &icon_download, &icon_music, &icon_video};
+    float step = sidebar_step(a);
+    for (unsigned i = 0; i < sizeof(nav) / sizeof(nav[0]); ++i) {
+        float top = TOP + 60 + i * step + (step - 13) * .5f;
+        draw_home_icon(c, screen, nav[i], SIDE + 19, top, 13, 1.1f, i == a->home_room ? INK : ICON_INK);
+    }
+    if (!a->home_room) {
+        nui_rect area = dashboard(a), list = orbit_home_list(a), graph = performance(a);
+        float narrow = graph.width, below = graph.y + 16;
+        draw_home_icon(c, screen, &icon_chip, area.x + 16, area.y + 18, 15, 1.25f, ICON_ACCENT);
+        draw_home_icon(c, screen, &icon_tasks, list.x + 16, list.y + 18, 15, 1.25f, ICON_ACCENT);
+        draw_home_icon(c, screen, &icon_disk, area.x + 16, below, 15, 1.25f, ICON_ACCENT);
+        draw_home_icon(c, screen, &icon_pulse, graph.x + 16, below, 15, 1.25f, ICON_ACCENT);
+        draw_home_icon(c, screen, &icon_bolt, graph.x + narrow + GAP + 16, below, 15, 1.25f, ICON_ACCENT);
+        nui_rect tiles = quick_area(a);
+        const home_icon *const controls[] = {&icon_focus, &icon_display, &icon_settings, &icon_sync};
+        float tile_height = (tiles.height - 8) * .5f, tile_width = (tiles.width - 8) * .5f;
+        float size = fminf(16, tile_height * .36f);
+        for (unsigned i = 0; i < sizeof(controls) / sizeof(*controls); ++i)
+            draw_home_icon(c, tiles, controls[i], tiles.x + (i % 2) * (tile_width + 8) + (tile_width < 81 ? 5 : 11),
+                           tiles.y + (i / 2) * (tile_height + 8) + fminf(12, tile_height * .13f),
+                           size, 1.2f, ICON_ACCENT);
+    }
+    float w = orbit_dock_width(a), cell = w / 5;
+    float left = (a->width - w) * .5f, py = a->height - 53;
+    const home_icon *const dock[] = {&icon_home, &icon_orbit, &icon_windows, &icon_android, &icon_terminal};
+    for (unsigned i = 0; i < sizeof(dock) / sizeof(*dock); ++i)
+        draw_home_icon(c, screen, dock[i], left + i * cell + cell * .09f, py, 16, 1.25f, i == 0 ? INK : ICON_INK);
+    nui_rect launcher = orbit_home_launcher(a);
+    for (unsigned row = 0; row < 3; ++row)
+        for (unsigned col = 0; col < 3; ++col)
+            canvas_fill(c, (nui_rect){launcher.x + 14 + col * 6, launcher.y + 12 + row * 6, 3, 3},
+                        launcher, 1, INK);
 }
 
 static void inspect_bounds(void *user, const nui_paint_item_v3 *item)
@@ -366,11 +462,11 @@ void orbit_home_effects(orbit_host *a)
     nui_rect screen = {0, 0, a->width, a->height};
     nui_rect graph = performance(a);
     if (!a->home_room)
-        canvas_sparkline(c, (nui_rect){graph.x + 15, graph.y + 60, graph.width - 30, fmaxf(6, graph.height - 73)},
+        canvas_sparkline(c, (nui_rect){graph.x + 9, graph.y + 61, graph.width - 18, fmaxf(6, graph.height - 72)},
                      a->cpu_history, 32, RED);
     float dock = orbit_dock_width(a);
-    canvas_glow(c, (nui_rect){(a->width - dock) * .5f + 17, a->height - 27, dock / 5 - 34, 4},
-                screen, c->pil_tasarrufu ? 3 : 7, 0xe519266bu);
+    canvas_glow(c, (nui_rect){(a->width - dock) * .5f + 17, a->height - 27, dock / 5 - 34, 3},
+                screen, c->pil_tasarrufu ? 2.5f : 7.5f, 0xe5192658u);
     icons(a, screen);
     if (a->shimmer_duration && a->frame_time >= a->shimmer_started) {
         nui_rect list = orbit_home_list(a);
@@ -409,6 +505,11 @@ void orbit_home_sample(orbit_host *a)
         a->storage = storage;
         a->model.changed = 1;
     }
+    int battery = magma_orbit_battery_percent();
+    if (battery != a->battery_percent) {
+        a->battery_percent = battery;
+        a->model.changed = 1;
+    }
     time_t now = time(NULL);
     struct tm clock;
     static const char *const months[] = {"Oca","Şub","Mar","Nis","May","Haz","Tem","Ağu","Eyl","Eki","Kas","Ara"};
@@ -428,7 +529,7 @@ int orbit_home_click(orbit_host *a, float x, float y, uint32_t action)
         return 0;
     nui_rect area = dashboard(a);
     if (action == NPI_UP && x >= SIDE && x < SIDE + sidebar(a) && y >= TOP + 60) {
-        float step = fminf(38, (area.height - 126) / 7);
+        float step = sidebar_step(a);
         unsigned room = (unsigned)((y - TOP - 60) / step);
         if (room <= HOME_FILES_LAST)
             open_room(a, room);
@@ -470,21 +571,22 @@ int orbit_home_click(orbit_host *a, float x, float y, uint32_t action)
         }
         return 1;
     }
-    nui_rect graph = performance(a);
-    float left = graph.x + graph.width + GAP;
-    if (action == NPI_UP && x >= left && x < left + graph.width && y >= graph.y + 37 &&
-        y < graph.y + graph.height) {
-        float step = fminf(31, (graph.height - 38) / 4);
-        unsigned row = (unsigned)((y - graph.y - 37) / step);
+    nui_rect tiles = quick_area(a);
+    if (action == NPI_UP && x >= tiles.x && x < tiles.x + tiles.width &&
+        y >= tiles.y && y < tiles.y + tiles.height) {
+        float tile_width = (tiles.width - 8) * .5f, tile_height = (tiles.height - 8) * .5f;
+        float dx = x - tiles.x, dy = y - tiles.y;
+        if ((dx >= tile_width && dx < tile_width + 8) ||
+            (dy >= tile_height && dy < tile_height + 8))
+            return 1;
+        unsigned row = (dy >= tile_height + 8 ? 2u : 0u) + (dx >= tile_width + 8 ? 1u : 0u);
         if (row == 0) {
             a->focus_mode ^= 1u;
             a->burst.duration = 0;
             return 1;
         }
-        if (row < 4) {
-            const unsigned room[] = {0, HOME_DISPLAY, HOME_SYSTEM, HOME_UPDATES};
-            open_room(a, room[row]);
-        }
+        const unsigned room[] = {0, HOME_DISPLAY, HOME_SYSTEM, HOME_UPDATES};
+        open_room(a, room[row]);
         return 1;
     }
     return 0;

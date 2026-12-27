@@ -228,7 +228,9 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(orbit_realms[1].start(NULL)==-ENOTSUP && orbit_realms[2].status(NULL)==ORBIT_OFF);
     CHECK(capture(a,dir,"realm"));
     orbit_key(a,NPI_ESCAPE,0);
-    CHECK(mouse(a,left+1.5f*cell,dock_y) && a->model.mode==ORBIT_DECK && a->model.count==0);
+    nui_rect launcher = orbit_home_launcher(a);
+    CHECK(mouse(a, launcher.x + launcher.width * .5f, dock_y) &&
+          a->model.mode == ORBIT_DECK && a->model.count == 0);
     CHECK(mouse(a,60,49) && a->menu && capture(a,dir,"applications"));
     CHECK(mouse(a,119,112) && a->jobs[1].pid>1);
     CHECK(settle(a));

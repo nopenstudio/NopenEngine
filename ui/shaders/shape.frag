@@ -59,6 +59,14 @@ void main() {
         return;
     }
 #endif
+    if (radii.x == -8) {
+        vec2 uv = (pixel - dimensions.xy) / dimensions.zw;
+        float crest = .79 - .19 * sin(uv.x * 3.9 + .2);
+        float depth = uv.y - crest;
+        float wave = smoothstep(-.045, .055, depth) * exp(-max(0, depth) * 3.8);
+        outputColor = vec4(top.rgb, top.a * wave * clipAlpha);
+        return;
+    }
     if (radii.x == -2) {
         vec2 p = pixel - dimensions.xy;
         vec2 start = parameters.xy, line = parameters.zw - start;
@@ -70,7 +78,7 @@ void main() {
     if (radii.x == -3) {
         vec2 p = pixel - dimensions.xy;
         float edgeY = mix(parameters.x, parameters.y, p.x / dimensions.z);
-        float fade = 1 - p.y / dimensions.w;
+        float fade = clamp((dimensions.w - p.y) / max(1, dimensions.w - edgeY), 0, 1);
         outputColor = vec4(top.rgb, top.a * clipAlpha * fade * coverage(edgeY - p.y));
         return;
     }

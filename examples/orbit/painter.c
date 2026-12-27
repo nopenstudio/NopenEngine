@@ -58,7 +58,7 @@ static void label(nui_context *u,nui_handle r,float x,float y,float w,float h,co
 
 float orbit_dock_width(const orbit_host *a)
 {
-    return fminf(660,a->width-48);
+    return fminf(660,a->width-132);
 }
 
 float orbit_task_top(const orbit_host *a)
@@ -433,7 +433,7 @@ int orbit_canvas(orbit_host *a)
     }
     canvas_scale(&a->canvas,ui,1);
     nui_set_tokens(ui, &orbit_palette);
-    a->canvas.glass_panel = a->canvas.backdrop_end = 0;
+    a->canvas.glass_panel = a->canvas.backdrop_end = a->canvas.wave_panel = 0;
     float x=a->width-182;
     if (a->model.mode!=ORBIT_CONTENT && a->model.mode!=ORBIT_COCKPIT) {
         if (a->model.mode!=ORBIT_DECK) {
