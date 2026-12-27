@@ -23,7 +23,7 @@ typedef struct {
     preview_canvas canvas;
     nui_vk *vk;
     uint32_t *image, width,height,id,serial,pending;
-    int socket,cgroup,run,drag,part,divider,input_part,super_from_content;
+    int socket,cgroup,run,drag,part,divider,input_part,super_from_content,ready_scene;
     float mx,my,down_x,down_y;
     unsigned select_core;
     uint64_t due,frames,telemetry_due;

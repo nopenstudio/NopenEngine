@@ -252,6 +252,7 @@ static void switch_view(orbit_host *a,enum orbit_mode mode)
 {
     a->drag=-1;
     a->divider=0;
+    a->ready_scene=-1;
     orbit_show(&a->model,mode);
 }
 
@@ -580,6 +581,13 @@ int orbit_step(orbit_host *a,uint64_t now,int *motion)
         if (sent<0)
             return 0;
         a->pending=a->serial;
+    }
+    if (a->model.mode==ORBIT_CONTENT && !a->model.depth) {
+        int id=selected(a);
+        if (id>=0 && a->ready_scene!=id && a->jobs[id].pixels) {
+            a->ready_scene=id;
+            fprintf(stderr,"nopenium-orbit: fullscreen %s ready\n",orbit_app_names[id]);
+        }
     }
     a->due=now+16;
     return 1;

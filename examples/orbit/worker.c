@@ -78,6 +78,8 @@ static void actions(worker *w)
 {
     nui_event event;
     while (nui_poll(w->ui,&event)==NUI_OK) {
+        if (w->script && event.kind==NUI_FOCUS_IN && event.source==w->input)
+            fprintf(stderr,"nopenium-orbit: Notlar input focused\n");
         if (event.kind!=NUI_CLICK || event.source!=w->action)
             continue;
         char text[160];
