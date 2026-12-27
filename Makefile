@@ -198,8 +198,8 @@ test-modern: $(BUILD_DIR)/test-modern
 $(BUILD_DIR)/test-modern: tests/modern.c $(BUILD_DIR)/libnopenui.a
 	$(COMPILE) "$<" "$(BUILD_DIR)/libnopenui.a" $(APP_LINK) -lm -o "$@"
 
-ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c worker.c verify.c)
-ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h cursor.inc) \
+ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c worker.c verify.c desktop.c)
+ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h cursor.inc launcher_icon.inc) \
 	$(abspath $(NOPEN_OS))/include/nopenos/orbit.h
 .PHONY: orbit test-orbit
 orbit: $(BUILD_DIR)/nopenium-orbit $(BUILD_DIR)/launch.app

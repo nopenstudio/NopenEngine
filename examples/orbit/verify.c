@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,10 +104,77 @@ static float project_x(orbit_projection p,float u)
     return p.x+x*cosf(theta)*820/(820+p.depth-x*sinf(theta));
 }
 
+static int damage_test(orbit_host *a)
+{
+    size_t bytes=(size_t)a->width*a->height*4;
+    uint32_t *partial=malloc(bytes);
+    if (!partial)
+        return 0;
+    a->telemetry.cpu=a->telemetry.cpu==37?82:37;
+    a->model.changed=1;
+    int ok=iterate(a,45);
+    nui_vk_damage_v1 gpu=a->gpu_damage;
+    struct npi_damage composed=a->damage;
+    memcpy(partial,a->image,bytes);
+    a->reference_full=1;
+    ok=ok && orbit_canvas(a);
+    a->reference_full=0;
+    size_t mismatches=0;
+    for (size_t i=0;i<bytes/4;++i)
+        mismatches+=partial[i]!=a->image[i];
+    free(partial);
+    double percentage=100.0*gpu.rect.extent.width*gpu.rect.extent.height/(a->width*a->height);
+    printf("DAMAGE telemetri GPU x=%d y=%d %ux%u area=%.4f%% LOAD_OP_%s, KMS rect %u,%u %ux%u, pixel_diff=%zu\n",
+           gpu.rect.offset.x,gpu.rect.offset.y,gpu.rect.extent.width,gpu.rect.extent.height,
+           percentage,gpu.loaded?"LOAD":"CLEAR",composed.x,composed.y,composed.width,composed.height,mismatches);
+    return ok && gpu.loaded && percentage>0 && percentage<15 && composed.width && !mismatches;
+}
+
+static int group_test(orbit_host *a,int slot)
+{
+    int alive[2],started[2];
+    CHECK(pipe(alive)==0 && pipe(started)==0);
+    pid_t leader=fork();
+    CHECK(leader>=0);
+    if (!leader) {
+        signal(SIGTERM,SIG_DFL);
+        close(alive[0]);
+        close(started[0]);
+        if (setsid()<0) _exit(1);
+        pid_t member=fork();
+        if (!member) for (;;) pause();
+        if (member<0 || write(started[1],&member,sizeof(member))!=sizeof(member)) _exit(1);
+        for (;;) pause();
+    }
+    close(started[1]);
+    close(alive[1]);
+    pid_t member;
+    CHECK(read(started[0],&member,sizeof(member))==sizeof(member) && member>1);
+    close(started[0]);
+    uint64_t ticks=0,rss=0;
+    CHECK(orbit_proc_read(1,&ticks,&rss));
+    pid_t unrelated=a->jobs[0].pid;
+    CHECK(unrelated>1 && getpgid(member)==leader && getpgid(unrelated)!=leader);
+    a->jobs[slot]=(orbit_process){.pid=leader,.socket=-1,.group=-1,.cpu=-1,.life=ORBIT_LIVE};
+    orbit_open(&a->model,slot);
+    CHECK(orbit_stop(a,slot));
+    struct pollfd reader={.fd=alive[0],.events=POLLIN};
+    CHECK(poll(&reader,1,1800)>0 && (reader.revents&POLLHUP));
+    close(alive[0]);
+    CHECK(iterate(a,100) && a->jobs[slot].life==ORBIT_OFF && kill(unrelated,0)==0 && orbit_proc_read(1,&ticks,&rss));
+    printf("PASS isolated termination leader=%ld member=%ld sibling=%ld PID 1 alive\n",
+           (long)leader,(long)member,(long)unrelated);
+    return 1;
+}
+
 int orbit_verify(orbit_host *a,const char *dir)
 {
     struct npi_message config={.op=NPI_CONFIGURE,.id=1,.serial=1,.a=1280,.b=720,.c=1000};
     CHECK(orbit_handle(a,&config));
+    char note_file[512];
+    int file_length=snprintf(note_file,sizeof(note_file),"%s/tasks.tsv",dir);
+    CHECK(file_length>0 && (size_t)file_length<sizeof(note_file));
+    a->notes_file=note_file;
     /* One second between samples, including during this idle interval. */
     a->telemetry_due=orbit_time()+1000;
     CHECK(iterate(a,35));
@@ -125,13 +193,25 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(capture(a,dir,"cockpit"));
     printf("PASS cockpit legacy pixels=%u RAM=%u MiB\n",old,a->telemetry.ram_total_mib);
 
-    float left=(a->width-624.0f)/2, dock_y=a->height-47.0f;
-    CHECK(mouse(a,left+131,dock_y) && a->model.mode==ORBIT_REALM && a->model.realm==1);
+    CHECK(damage_test(a));
+    float cell=orbit_dock_width(a)/5, left=(a->width-5*cell)/2, dock_y=a->height-47.0f;
+    CHECK(mouse(a,left+3.5f*cell,dock_y) && a->model.mode==ORBIT_REALM && a->model.realm==1);
     CHECK(orbit_realms[1].start(NULL)==-ENOTSUP && orbit_realms[2].status(NULL)==ORBIT_OFF);
     CHECK(capture(a,dir,"realm"));
     orbit_key(a,NPI_ESCAPE,0);
+    CHECK(mouse(a,left+1.5f*cell,dock_y) && a->model.mode==ORBIT_DECK && a->model.count==0);
+    CHECK(mouse(a,60,49) && a->menu && capture(a,dir,"applications"));
+    CHECK(mouse(a,119,112) && a->jobs[1].pid>1);
+    CHECK(settle(a));
+    CHECK(orbit_stop(a,1));
+    uint64_t catalog_deadline=orbit_time()+2500;
+    while (a->jobs[1].life!=ORBIT_OFF && orbit_time()<catalog_deadline)
+        CHECK(iterate(a,24));
+    CHECK(a->jobs[1].life==ORBIT_OFF);
+    a->demo=1;
     orbit_key(a,NPI_F1,0);
     CHECK(a->model.mode==ORBIT_DECK && a->model.count==5);
+    a->demo=0;
     uint64_t deadline=orbit_time()+12000;
     while (loaded(a)<5 && orbit_time()<deadline)
         CHECK(iterate(a,32));
@@ -237,15 +317,25 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(orbit_start(a,id) && iterate(a,140) && a->model.count==5);
     printf("PASS owned-process drag freeze, click wake, upward close and reopen\n");
 
-    CHECK(mouse(a,left+402,dock_y) && a->model.mode==ORBIT_TASKS);
-    CHECK(iterate(a,1070) && a->telemetry.cores>0 && capture(a,dir,"tasks"));
+    CHECK(mouse(a,60,49) && a->menu && mouse(a,125,210) && a->model.mode==ORBIT_TASKS);
+    CHECK(iterate(a,1070) && a->telemetry.cores>0);
+    float task_y=orbit_task_top(a)+20;
+    CHECK(mouse(a,90,task_y) && a->task_expanded==0);
+    CHECK(capture(a,dir,"tasks"));
+    CHECK(message(a,"nopenapps") && orbit_task_row(a,0)==1 && orbit_task_row(a,1)<0);
+    while (a->search_bytes) orbit_key(a,NPI_BACKSPACE,0);
+    CHECK(mouse(a,204,task_y-58) && a->task_services);
+    pid_t intact=a->jobs[0].pid;
+    CHECK(mouse(a,a->width-55,task_y) && a->jobs[0].pid==intact && a->jobs[0].life==ORBIT_LIVE);
+    CHECK(capture(a,dir,"services"));
+    CHECK(mouse(a,88,task_y-58) && !a->task_services);
     int cpus[MAGMA_ORBIT_CORES];
     uint32_t count=magma_orbit_affinity(0,cpus,MAGMA_ORBIT_CORES);
-    CHECK(count>0 && mouse(a,a->width-315,322));
+    CHECK(count>0 && mouse(a,36+(a->width-72)*.62f,task_y));
     CHECK(a->jobs[0].cpu>=0 && magma_orbit_affinity(a->jobs[0].pid,cpus,MAGMA_ORBIT_CORES)==1 &&
           cpus[0]==a->jobs[0].cpu);
     printf("PASS reserved child affinity CPU=%d measured cores=%u\n",a->jobs[0].cpu,a->telemetry.cores);
-    CHECK(mouse(a,left+540,dock_y) && a->model.mode==ORBIT_SHELL);
+    CHECK(mouse(a,left+4.5f*cell,dock_y) && a->model.mode==ORBIT_SHELL);
     CHECK(message(a,"ortam durum"));
     orbit_key(a,NPI_ENTER,0);
     CHECK(iterate(a,30) && strstr(a->response,"5 sahne") && capture(a,dir,"shell"));
@@ -255,7 +345,12 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(a->jobs[id].life==ORBIT_FROZEN && message(a,"uyandır"));
     orbit_key(a,NPI_ENTER,0);
     CHECK(a->jobs[id].life==ORBIT_LIVE);
-    printf("PASS task manager and allowlisted NopenShell status/freeze/wake\n");
+    CHECK(message(a,"yeniden başlat"));
+    orbit_key(a,NPI_ENTER,0);
+    CHECK(a->critical && message(a,"iptal"));
+    orbit_key(a,NPI_ENTER,0);
+    CHECK(!a->critical && a->history_count>=4);
+    printf("PASS task manager search, read-only services, NopenShell history and critical confirmation\n");
 
     orbit_key(a,NPI_F1,0);
     for (unsigned i=0;i<a->model.count;++i)
@@ -270,5 +365,21 @@ int orbit_verify(orbit_host *a,const char *dir)
         CHECK(iterate(a,24));
     CHECK(a->jobs[0].events==1 && !strcmp(a->jobs[0].text,"İğüş ÇÖ") && iterate(a,32) && capture(a,dir,"runtime"));
     printf("PASS NopenScript Runtime events=%u, Turkish input=%s\n",a->jobs[0].events,a->jobs[0].text);
+    CHECK(a->note_count==1 && !strcmp(a->notes[0].text,"İğüş ÇÖ"));
+    orbit_key(a,NPI_ESCAPE,0);
+    CHECK(mouse(a,left+.5f*cell,dock_y) && a->model.mode==ORBIT_COCKPIT);
+    nui_rect list=orbit_home_list(a);
+    CHECK(mouse(a,list.x+29,list.y+68) && a->notes[0].done);
+    CHECK(capture(a,dir,"home"));
+    orbit_host reopened={.notes_file=note_file};
+    orbit_notes_load(&reopened);
+    CHECK(reopened.note_count==1 && reopened.notes[0].done && !strcmp(reopened.notes[0].text,"İğüş ÇÖ"));
+    a->notes_file=NULL;
+    CHECK(orbit_stop(a,4));
+    deadline=orbit_time()+2500;
+    while (a->jobs[4].life!=ORBIT_OFF && orbit_time()<deadline)
+        CHECK(iterate(a,25));
+    CHECK(a->jobs[4].life==ORBIT_OFF && group_test(a,4));
+    printf("PASS Notes → Ev synchronized text and checkbox\n");
     return 1;
 }
