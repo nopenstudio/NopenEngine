@@ -56,6 +56,17 @@ VkResult nui_vk_draw_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
 VkResult nui_vk_read_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
                               const nui_vk_shape_v1 *, uint32_t count, const void **pixels);
 
+typedef struct {
+    VkRect2D rect;
+    VkBool32 loaded;
+} nui_vk_damage_v1;
+
+/* Retains the previous on-device image. An unchanged batch submits no work.
+ * A nonzero force_full invalidates pixel retention for this render. */
+VkResult nui_vk_read_shapes_damage_v1(nui_vk *, uint32_t width, uint32_t height,
+    const nui_vk_shape_v1 *, uint32_t count, VkBool32 force_full,
+    const void **pixels, nui_vk_damage_v1 *damage);
+
 #ifdef __cplusplus
 }
 #endif
