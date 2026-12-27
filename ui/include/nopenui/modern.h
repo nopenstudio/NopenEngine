@@ -61,6 +61,9 @@ NUI_API nui_status nui_visit_v3(nui_context *, nui_paint_visitor_v3, void *);
 /* Pump using a caller-owned monotonic millisecond clock. Zero means wait for
  * input; a nonzero result requests a frame on the next display interval. */
 NUI_API uint32_t nui_animate(nui_context *, uint64_t monotonic_ms);
+/* Place a direct child of a Panel in parent-local DIP. NULL resets the override. */
+NUI_API nui_status nui_place(nui_context *, nui_handle, const nui_rect *);
+NUI_API nui_status nui_set_tokens(nui_context *, const nui_tokens *);
 NUI_API void nui_get_tokens(const nui_context *, nui_tokens *);
 
 #ifdef __cplusplus

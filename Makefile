@@ -197,3 +197,22 @@ test-modern: $(BUILD_DIR)/test-modern
 
 $(BUILD_DIR)/test-modern: tests/modern.c $(BUILD_DIR)/libnopenui.a
 	$(COMPILE) "$<" "$(BUILD_DIR)/libnopenui.a" $(APP_LINK) -lm -o "$@"
+
+ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c worker.c verify.c)
+ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h cursor.inc) \
+	$(abspath $(NOPEN_OS))/include/nopenos/orbit.h
+.PHONY: orbit test-orbit
+orbit: $(BUILD_DIR)/nopenium-orbit $(BUILD_DIR)/launch.app
+
+$(BUILD_DIR)/nopenium-orbit: $(ORBIT_SOURCES) $(ORBIT_HEADERS) $(NPI_HEADER) $(NPI_LIB) \
+		examples/preview/canvas.c examples/preview/canvas.h $(CORE_HEADERS) \
+		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
+	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
+		$(ORBIT_SOURCES) examples/preview/canvas.c "$(NPI_LIB)" \
+		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
+		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
+		-Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
+
+test-orbit: orbit
+	mkdir -p "$(BUILD_DIR)/orbit-captures"
+	"$(BUILD_DIR)/nopenium-orbit" --verify "$(BUILD_DIR)/orbit-captures" "$(BUILD_DIR)/launch.app"

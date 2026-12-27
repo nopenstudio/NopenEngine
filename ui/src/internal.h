@@ -27,7 +27,8 @@ typedef struct {
     uint32_t label_bytes;
     char label[NUI_ACCESS_LABEL_LIMIT + 1u];
     nui_size desired;
-    nui_rect bounds, clip, parent_clip;
+    nui_rect bounds, clip, parent_clip, position;
+    uint32_t positioned;
     nui_appearance modern;
     uint32_t placeholder_bytes, initialized, child_count;
     char placeholder[NUI_PLACEHOLDER_LIMIT + 1u];
@@ -54,6 +55,8 @@ struct nui_context {
     uint64_t now, caret_epoch, drag_epoch;
     float caret_alpha;
     nui_motion theme_motion;
+    nui_tokens tokens;
+    uint32_t custom_tokens;
 };
 
 uint32_t nui_slot(const nui_context *ui, nui_handle handle);

@@ -297,8 +297,16 @@ static void arrange(nui_context *ui, uint32_t index, nui_rect bounds, nui_rect c
     else if (node->kind == NUI_GRID)
         arrange_grid(ui, node, inner, clip);
     else
-        for (uint32_t child = node->first; child; child = ui->nodes[child].next)
-            arrange_child(ui, child, inner, clip, 1, 1);
+        for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
+            if (ui->nodes[child].positioned && node->kind==NUI_PANEL) {
+                nui_rect placed=ui->nodes[child].position;
+                placed.x+=inner.x;
+                placed.y+=inner.y;
+                arrange(ui,child,placed,clip);
+            } else {
+                arrange_child(ui, child, inner, clip, 1, 1);
+            }
+        }
 }
 
 void nui_update_layout(nui_context *ui)

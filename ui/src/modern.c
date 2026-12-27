@@ -295,10 +295,45 @@ static uint32_t mix(uint32_t from, uint32_t to, float t)
     return result;
 }
 
+nui_status nui_place(nui_context *ui,nui_handle handle,const nui_rect *box)
+{
+    uint32_t slot=nui_slot(ui,handle);
+    if (!slot) return NUI_INVALID_HANDLE;
+    if (box && (!isfinite(box->x) || !isfinite(box->y) || !isfinite(box->width) ||
+        !isfinite(box->height) || box->width<0 || box->height<0 ||
+        fabsf(box->x)>NUI_DIMENSION_LIMIT || fabsf(box->y)>NUI_DIMENSION_LIMIT ||
+        box->width>NUI_DIMENSION_LIMIT || box->height>NUI_DIMENSION_LIMIT))
+        return NUI_INVALID;
+    nui_node *node=&ui->nodes[slot];
+    if (box && ui->nodes[node->parent].kind!=NUI_PANEL)
+        return NUI_INVALID;
+    if (node->positioned!=(box!=NULL) || (box && memcmp(box,&node->position,sizeof(*box)))) {
+        node->positioned=box!=NULL;
+        if (box) node->position=*box;
+        nui_invalidate(ui,1);
+    }
+    return NUI_OK;
+}
+
+nui_status nui_set_tokens(nui_context *ui,const nui_tokens *tokens)
+{
+    if (!ui) return NUI_INVALID;
+    if (ui->custom_tokens!=(tokens!=NULL) || (tokens && memcmp(tokens,&ui->tokens,sizeof(*tokens)))) {
+        ui->custom_tokens=tokens!=NULL;
+        if (tokens) ui->tokens=*tokens;
+        nui_invalidate(ui,0);
+    }
+    return NUI_OK;
+}
+
 void nui_get_tokens(const nui_context *ui, nui_tokens *out)
 {
     if (!ui || !out)
         return;
+    if (ui->custom_tokens) {
+        *out=ui->tokens;
+        return;
+    }
     const nui_tokens dark = {0x101321ff,0x171b2dff,0x232941ff,0x1c2135ff,0xb1a1ffff,
                              0xff8eabff,0x68dab6ff,0xf3f2ffff,0xb6bfd8ff,0x39435fff,0x19132dff};
     const nui_tokens light = {0xeff1f9ff,0xf8faffff,0xe8ebfaff,0xffffffff,0x5e48cbff,
