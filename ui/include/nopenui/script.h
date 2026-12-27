@@ -28,6 +28,15 @@ typedef struct {
 nui_status nui_script_open_v2(nui_context *, const nui_script_binding_v2 *, const char *app_path,
                              nui_script **out, char *diagnostic, uint32_t capacity);
 
+#define NUI_SCRIPT_BINDING_V3 3u
+typedef struct {
+    nui_script_binding_v2 base; /* base.version must be NUI_SCRIPT_BINDING_V3. */
+    nui_handle visual;         /* 0 denies graph, glow and burst verbs. */
+    nui_handle grid_child;     /* 0 denies grid span changes. */
+} nui_script_binding_v3;
+nui_status nui_script_open_v3(nui_context *, const nui_script_binding_v3 *, const char *app_path,
+                             nui_script **out, char *diagnostic, uint32_t capacity);
+
 /* Bind a verified ABI 1.1 package to one event on one control. The UI
  * context outlives the binding. File paths are supplied by the trusted host. */
 nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, const char *app_path,

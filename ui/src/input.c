@@ -60,7 +60,7 @@ static uint32_t hit(const nui_context *ui, uint32_t index, float x, float y)
         if (qx*qx + qy*qy > radius*radius)
             return 0;
     }
-    for (uint32_t child = node->last; child; child = ui->nodes[child].prev) {
+    for (uint32_t child = node->paint_last; child; child = ui->nodes[child].paint_prev) {
         uint32_t match = hit(ui, child, x, y);
         if (match)
             return match;

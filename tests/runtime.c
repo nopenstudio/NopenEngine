@@ -1,4 +1,5 @@
 #include "nopenui/script.h"
+#include "nopenui/modern.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +61,7 @@ static void check_text(nui_context *ui, nui_handle node, const char *expected)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 5);
+    CHECK(argc == 6);
     nui_context *ui;
     CHECK(nui_create(NUI_ABI_VERSION, &ui) == NUI_OK);
     nui_handle root = add(ui, 0, NUI_STACK);
@@ -103,6 +104,28 @@ int main(int argc, char **argv)
     CHECK(nui_script_error(failure)[0] && nui_get_theme(ui) == NUI_DARK);
     check_text(ui, output, "İkinci tıklama");
     nui_script_close(failure);
+
+    nui_handle grid = add(ui, root, NUI_GRID);
+    CHECK(nui_set_layout(ui, grid, &(nui_layout_options){.width=200,.height=60,.rows=2,.columns=2}) == NUI_OK);
+    nui_handle cell = add(ui, grid, NUI_PANEL);
+    nui_animate(ui, 2000);
+    nui_script_binding_v3 visuals = {
+        .base = {.version=NUI_SCRIPT_BINDING_V3,.base={.event=NUI_CLICK,.source=button}},
+        .visual = cell, .grid_child = cell
+    };
+    nui_script *effects;
+    char diagnostic[256] = {0};
+    CHECK(nui_script_open_v3(ui, &visuals, argv[5], &effects, diagnostic, sizeof(diagnostic)) == NUI_OK);
+    script_ok(effects, &event);
+    nui_visual result;
+    CHECK(nui_visual_read(ui, cell, &result) == NUI_OK);
+    CHECK(result.graph_count == 1 && result.graph[0] == .72f && result.spread == 8 && result.burst_duration == 350);
+    nui_rect cell_bounds;
+    CHECK(nui_bounds(ui, cell, &cell_bounds) == NUI_OK && cell_bounds.width == 200);
+    CHECK(nui_animate(ui, 2250) != 0);
+    nui_animate(ui, 2350);
+    CHECK(nui_visual_read(ui, cell, &result) == NUI_OK && !result.burst_duration);
+    nui_script_close(effects);
 
     launch_binding.permissions = 0;
     nui_script *denied = bind(ui, &launch_binding, argv[1]);

@@ -39,8 +39,32 @@ Köprü `nopen_embed_register_native` ve `nopen_native_host_data` arayüzlerini 
 | --- | --- | --- |
 | UI.Olay | `olay` | Olay türü, `Tam Sayı` |
 | UI.Girdi | `girdi` | Host'un seçtiği kontrolün metni |
-| UI.MetinYaz | `metinyaz` | Host'un seçtiği kontrolün metnini günceller |
-| UI.Tema, UI.TemaYaz | `tema`, `temayaz` | Tema izniyle 0 karanlık, 1 aydınlık |
-| UI.Durum, UI.DurumYaz | `durum`, `durumyaz` | Durum izniyle bağa özel `Tam Sayı` |
+| UI.Metin Yaz | `metinyaz` | Host'un seçtiği kontrolün metnini günceller |
+| UI.Tema, UI.Tema Yaz | `tema`, `temayaz` | Tema izniyle 0 karanlık, 1 aydınlık |
+| UI.Durum, UI.Durum Yaz | `durum`, `durumyaz` | Durum izniyle bağa özel `Tam Sayı` |
 
 Önizlemede örnek bir NopenScript olay zinciri fare tıklaması, `NUI_CLICK`, gömülü Runtime, `nopen.ui` çağrısı, tema veya metin güncellemesi ve Vulkan sunumundan oluşur. `examples/preview/theme.ns` ve `examples/preview/launch.ns` bu zinciri kullanır. VM'ye Vulkan kaynağı, yerel bellek adresi veya yeni sistem yetkisi verilmez.
+
+## NE-UI-005
+
+`nui_grid_tracks` satır ve sütunlara sabit DIP, içerik boyutu veya kesirli ağırlık verir. `nui_grid_span`
+bir çocuğun kapladığı iz sayısını ayarlar. `nui_layer` çizim ve isabet sırasına aynı Z-index değerini uygular.
+`ScrollView` içindeki doğrudan çocuklar yapışkan başlık olarak işaretlenebilir. Safe area kenarlarını
+`nui_safe_area` ile host iletir.
+
+Nopenium, FreeType bellek işlemlerini bağlama ait sabit havuzda karşılar. Açılışta Latin ve Türkçe glifler
+için bir MSDF atlası yükler. Atlas dışındaki glifler havuzdaki raster önbelleğini kullanır. Yerleşim,
+çizim listesi ve efektler için kare sırasında sistem bellek ayırıcısına ihtiyaç duyulmaz.
+Vulkan sürücüsünün dahili bellek yönetimi uygulama sayacının kapsamı dışındadır.
+
+Cam yüzeyi, sahnenin belirtilen ön bölümünü dörtte bir çözünürlükte önbelleğe alır. Bu katman değişince
+bir çizim alt katmanı oluşturur, bir çizim Kawase örneklemesini yapar ve bir çizim sahneyi sunar.
+Önbellek geçerliyse sahne tek instanced çağrıyla çizilir. `NOPENUI_PIL_TASARRUFU` camın bulanıklığını devre dışı
+bırakır ve parçacık sayısını 32'den 8'e indirir. Orbit'te F12 ve `NOPENUI_DEVTOOLS` hasar alanını, düzen sınırlarını,
+çizim sayısını ve CPU yerleşim süresini gösterir.
+
+`nui_script_binding_v3` host tarafından seçilen iki denetime izin verir. `Izgara Ayarla` ızgara çocuğunun
+satır ve sütun yayılımını ayarlar. `Işıltı Ayarla` RGBA rengini ve DIP yayılımını alır. `Grafik Güncelle`
+0–1000 aralığında bir örnek ekler, `Parçacık Patlat` 250–450 ms süreli bir olay başlatır. Host olayı
+`nui_poll` ile çeker ve VM'yi UI çağrı yığınının dışında çalıştırır. `Olay Bekle` VM'ye o olayın türünü verir.
+Başarısız bir VM çalıştırmasında bekleyen değişiklikler uygulanmaz.

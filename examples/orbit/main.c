@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -22,14 +23,20 @@
 
 #define ASSETS "/usr/share/nopenium"
 #define JOB_BYTES (ORBIT_W*ORBIT_H*4)
-static volatile sig_atomic_t stop_requested;
-static void request_stop(int signal) { (void)signal; stop_requested=1; }
 
 uint64_t orbit_time(void)
 {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC,&now);
     return (uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000;
+}
+
+uint64_t orbit_cpu_ns(void)
+{
+    struct timespec clock;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &clock) != 0)
+        return 0;
+    return (uint64_t)clock.tv_sec * UINT64_C(1000000000) + (uint64_t)clock.tv_nsec;
 }
 
 static void group_name(char name[32],pid_t pid)
@@ -77,7 +84,10 @@ int orbit_start(orbit_host *a,int index)
     pid_t pid=fork();
     if (!pid) {
         close(peers[0]);
-        if (setsid()>0 && prctl(PR_SET_PDEATHSIG,SIGKILL)==0 && getppid()==owner && fcntl(peers[1],F_SETFD,0)==0)
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGTERM);
+        if (sigprocmask(SIG_UNBLOCK, &signals, NULL) == 0 && setsid()>0 && prctl(PR_SET_PDEATHSIG,SIGKILL)==0 && getppid()==owner && fcntl(peers[1],F_SETFD,0)==0)
             execl("/proc/self/exe","nopenium-orbit","--worker",socket_arg,type_arg,a->app_path,(char *)NULL);
         _exit(127);
     }
@@ -389,6 +399,35 @@ static int active_job(const orbit_host *a)
 void orbit_key(orbit_host *a,uint32_t key,uint32_t mods)
 {
     orbit_model *m=&a->model;
+    if (key == NPI_F12) {
+        a->devtools ^= 1u;
+        m->changed = 1;
+        return;
+    }
+    if (m->mode == ORBIT_COCKPIT && a->home_room && key == NPI_ESCAPE) {
+        a->home_room = 0;
+        m->changed = 1;
+        return;
+    }
+    if (m->mode == ORBIT_COCKPIT && a->home_editing) {
+        if (key == NPI_ENTER) {
+            orbit_note_add(a, a->home_entry, a->home_entry_bytes);
+            a->home_entry_bytes = 0;
+            a->home_entry[0] = 0;
+            a->shimmer_duration = 0;
+            a->home_editing = 0;
+        } else if (key == NPI_BACKSPACE) {
+            a->home_entry_bytes = nui_utf8_previous(a->home_entry, a->home_entry_bytes);
+            a->home_entry[a->home_entry_bytes] = 0;
+        } else if (key == NPI_ESCAPE) {
+            a->home_editing = 0;
+            a->shimmer_duration = 0;
+        } else {
+            return;
+        }
+        m->changed = 1;
+        return;
+    }
     if (key==NPI_SUPER_DOWN) {
         a->super_from_content=m->mode==ORBIT_CONTENT;
         if (m->mode==ORBIT_COCKPIT)
@@ -647,10 +686,8 @@ void orbit_pointer(orbit_host *a,float x,float y,uint32_t action)
         deck_pointer(a,x,y,action);
     } else if (a->model.mode==ORBIT_TASKS && action==NPI_UP) {
         task_pointer(a,x,y);
-    } else if (a->model.mode==ORBIT_COCKPIT && action==NPI_UP) {
-        nui_rect area=orbit_home_list(a);
-        if (x>=area.x && x<area.x+area.width && y>=area.y+58 && y<area.y+area.height-12)
-            orbit_note_toggle(a,(unsigned)((y-area.y-58)/36));
+    } else if (a->model.mode==ORBIT_COCKPIT) {
+        orbit_home_click(a, x, y, action);
     }
 }
 
@@ -697,9 +734,8 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         if (a->model.mode==ORBIT_DECK && msg->a) {
             a->model.edge=a->model.velocity=0;
             orbit_select(&a->model,(int32_t)msg->a>0?-1:1);
-        } else if (a->model.mode==ORBIT_COCKPIT && msg->a) {
-            nui_rect area=orbit_home_list(a);
-            unsigned rows=(unsigned)((area.height-68)/36);
+        } else if (a->model.mode==ORBIT_COCKPIT && !a->home_room && msg->a) {
+            unsigned rows = orbit_home_rows(a);
             if ((int32_t)msg->a<0 && a->note_scroll+rows<a->note_count)
                 ++a->note_scroll;
             else if ((int32_t)msg->a>0 && a->note_scroll)
@@ -723,6 +759,11 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
             memcpy(a->command+a->command_bytes,msg->text,size+1);
             a->command_bytes+=size;
             a->model.changed=1;
+        } else if (a->model.mode == ORBIT_COCKPIT && a->home_editing &&
+                   a->home_entry_bytes + size <= ORBIT_NOTE_BYTES) {
+            memcpy(a->home_entry + a->home_entry_bytes, msg->text, size + 1);
+            a->home_entry_bytes += size;
+            a->model.changed = 1;
         } else if (a->model.mode==ORBIT_TASKS && a->search_bytes+size<sizeof(a->search)) {
             memcpy(a->search+a->search_bytes,msg->text,size+1);
             a->search_bytes+=size;
@@ -764,6 +805,18 @@ static struct npi_damage composed_damage(orbit_host *a,int full)
 
 int orbit_step(orbit_host *a,uint64_t now,int *motion)
 {
+    a->frame_time = now;
+    if (a->model.mode == ORBIT_COCKPIT && a->shimmer_duration) {
+        if (now >= a->shimmer_started + a->shimmer_duration)
+            a->shimmer_duration = 0;
+        a->model.changed = 1;
+    }
+    int burst = a->model.mode == ORBIT_COCKPIT && a->burst.duration;
+    if (burst) {
+        if (now >= a->burst.started + a->burst.duration)
+            a->burst.duration = 0;
+        a->model.changed = 1;
+    }
     if (a->telemetry_due && now>=a->telemetry_due &&
         (a->model.mode==ORBIT_COCKPIT || a->model.mode==ORBIT_TASKS)) {
         magma_orbit_telemetry next;
@@ -776,6 +829,8 @@ int orbit_step(orbit_host *a,uint64_t now,int *motion)
             orbit_process_sample(a,now);
             a->model.changed=1;
         }
+        if (a->model.mode == ORBIT_COCKPIT)
+            orbit_home_sample(a);
         a->telemetry_due=now+1000;
     }
     *motion=orbit_tick(&a->model,now);
@@ -824,16 +879,18 @@ static int loop(orbit_host *a)
 {
     if (npi_send(a->socket,&(struct npi_message){.op=NPI_CREATE},-1)<0)
         return 0;
-    while (a->run && !stop_requested) {
+    while (a->run) {
         uint64_t now=orbit_time();
         orbit_reap(a);
-        struct pollfd watch[1+ORBIT_APPS]={{.fd=a->socket,.events=POLLIN}};
+        struct pollfd watch[2+ORBIT_APPS] = {
+            {.fd=a->socket,.events=POLLIN}, {.fd=a->signal_fd,.events=POLLIN}
+        };
         uint64_t next=0;
         if (a->model.mode==ORBIT_COCKPIT || a->model.mode==ORBIT_TASKS)
             next=a->telemetry_due;
         for (unsigned i=0;i<ORBIT_APPS;++i) {
             orbit_process *p=&a->jobs[i];
-            watch[i+1]=(struct pollfd){.fd=p->socket,.events=POLLIN};
+            watch[i+2]=(struct pollfd){.fd=p->socket,.events=POLLIN};
             if (p->life==ORBIT_CLOSING) {
                 if (now>=p->deadline) {
                     if (signal_group(p,SIGKILL)<0) kill(p->pid,SIGKILL);
@@ -848,17 +905,19 @@ static int loop(orbit_host *a)
             return 0;
         if (next && next<=now)
             next=a->telemetry_due;
-        if ((motion || a->model.changed) && !a->pending && a->image) {
+        if ((motion || (a->model.mode == ORBIT_COCKPIT && (a->burst.duration || a->shimmer_duration)) || a->model.changed) && !a->pending && a->image) {
             uint64_t frame=a->due>now?a->due:now+16;
             if (!next || next>frame)
                 next=frame;
         }
         int timeout=next?(next>now?(int)(next-now):0):-1;
-        int ready=poll(watch,1+ORBIT_APPS,timeout);
+        int ready=poll(watch,2+ORBIT_APPS,timeout);
         if (ready<0 && errno!=EINTR)
             return 0;
         if (ready<=0)
             continue;
+        if (watch[1].revents)
+            return 1;
         if (watch[0].revents) {
             struct npi_message msg;
             int fd=-1, result=npi_receive(a->socket,&msg,&fd);
@@ -872,7 +931,7 @@ static int loop(orbit_host *a)
                 return 0;
         }
         for (unsigned i=0;i<ORBIT_APPS;++i)
-            if (watch[i+1].revents)
+            if (watch[i+2].revents)
                 orbit_receive_job(a,(int)i);
     }
     return 1;
@@ -899,12 +958,15 @@ void orbit_destroy(orbit_host *a)
             while (waitpid(a->jobs[i].pid,NULL,0)<0 && errno==EINTR) {}
             release_job(a,i);
         }
+    nui_destroy(a->ui);
     canvas_close(&a->canvas);
     nui_vk_destroy(a->vk);
     free(a->image);
     free(a->previous_pixels);
     if (a->socket>=0)
         close(a->socket);
+    if (a->signal_fd >= 0)
+        close(a->signal_fd);
     if (a->cgroup>=0)
         close(a->cgroup);
 }
@@ -927,13 +989,21 @@ int main(int argc,char **argv)
     int socket=argc==3 && !strcmp(argv[2],"shell")?integer(argv[1],3,INT_MAX):-1;
     if (!verify && socket<0)
         return 2;
-    struct sigaction action={.sa_handler=request_stop};
-    sigemptyset(&action.sa_mask);
-    sigaction(SIGTERM,&action,NULL);
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &signals, NULL) != 0)
+        return 1;
+    int signal_fd = signalfd(-1, &signals, SFD_CLOEXEC | SFD_NONBLOCK);
+    if (signal_fd < 0)
+        return 1;
     if (socket>=0)
         fcntl(socket,F_SETFD,FD_CLOEXEC);
-    orbit_host a={.socket=socket,.run=1,.cgroup=-1,.drag=-1,.width=1280,.height=720,.mx=927,.my=379,
+    orbit_host a={.socket=socket,.signal_fd=signal_fd,.run=1,.cgroup=-1,.drag=-1,.width=1280,.height=720,.mx=927,.my=379,
                   .app_path=verify?argv[3]:ASSETS "/launch.app",.task_expanded=-1};
+    a.data_path = getenv("NOPENIUM_DATA_PATH");
+    a.devtools = getenv("NOPENUI_DEVTOOLS") != NULL;
+    a.canvas.pil_tasarrufu = getenv("NOPENUI_PIL_TASARRUFU") != NULL;
     a.notes_file=getenv("NOPENIUM_NOTES_FILE");
     if (!verify && !a.notes_file)
         a.notes_file="/run/nopenium/user-2100/notes.tsv";
@@ -949,10 +1019,13 @@ int main(int argc,char **argv)
     orbit_init(&a.model);
     a.model.tick=orbit_time();
     magma_orbit_sample(&a.sampler,&a.telemetry);
+    orbit_home_sample(&a);
     a.telemetry_due=a.model.tick+1000;
     VkResult vk=VK_ERROR_INITIALIZATION_FAILED;
     if (canvas_open(&a.canvas,font))
         vk=nui_vk_create_offscreen(VK_TRUE,&a.vk);
+    if (vk == VK_SUCCESS)
+        vk = canvas_msdf(&a.canvas, a.vk);
     int ok=vk==VK_SUCCESS;
     if (ok) {
         const VkPhysicalDeviceProperties *device=nui_vk_device(a.vk);

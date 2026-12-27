@@ -1,9 +1,11 @@
 #include "canvas.h"
 #include "utf8.h"
+#include "font_memory.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "msdf.h"
 
 #define MAX_VERTICES 2000000u
 
@@ -17,28 +19,112 @@ typedef struct {
     int left, top;
     glyph_span *spans;
 } cached_glyph;
-struct glyph_cache { cached_glyph entry[GLYPH_CACHE_SLOTS]; };
+struct glyph_cache {
+    cached_glyph entry[GLYPH_CACHE_SLOTS];
+    glyph_span spans[GLYPH_CACHE_SLOTS][MAX_CACHED_SPANS];
+};
+
+typedef struct { float advance, left, top; uint32_t present, field; } msdf_glyph;
+struct msdf_atlas { msdf_glyph glyphs[MSDF_COLS * MSDF_COLS]; };
+static const uint32_t extended_glyphs[] = {
+    0x011e, 0x011f, 0x0130, 0x0131, 0x015e, 0x015f, 0x2013, 0x2014,
+    0x2018, 0x2019, 0x2022, 0x2026, 0x2190, 0x2192, 0x2713
+};
+
+static unsigned msdf_slot(uint32_t codepoint)
+{
+    if (codepoint >= 32 && codepoint <= 126)
+        return codepoint - 31;
+    if (codepoint >= 160 && codepoint <= 255)
+        return codepoint - 64;
+    for (unsigned i = 0; i < sizeof(extended_glyphs) / sizeof(*extended_glyphs); ++i)
+        if (extended_glyphs[i] == codepoint)
+            return 192 + i;
+    return 0;
+}
+
+static const msdf_glyph *msdf_lookup(const preview_canvas *canvas, uint32_t codepoint)
+{
+    if (!canvas->atlas || !canvas->modern)
+        return NULL;
+    const msdf_glyph *glyph = &canvas->atlas->glyphs[msdf_slot(codepoint)];
+    return glyph->present ? glyph : NULL;
+}
+
+VkResult canvas_msdf(preview_canvas *canvas, nui_vk *vk)
+{
+    struct msdf_atlas *atlas = calloc(1, sizeof(*atlas));
+    unsigned char *pixels = calloc(MSDF_SIDE * MSDF_SIDE, 4);
+    if (!atlas || !pixels) {
+        free(atlas);
+        free(pixels);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    VkResult status = VK_ERROR_INITIALIZATION_FAILED;
+    if (FT_Set_Pixel_Sizes(canvas->face, 0, MSDF_EM) == 0) {
+        canvas->font_pixels = MSDF_EM;
+        for (uint32_t ch = 32; ch <= 0x2713; ++ch) {
+            unsigned slot = msdf_slot(ch);
+            FT_UInt index = slot ? FT_Get_Char_Index(canvas->face, ch) : 0;
+            if (!index || FT_Load_Glyph(canvas->face, index, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) ||
+                canvas->face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+                continue;
+            msdf_glyph *glyph = &atlas->glyphs[slot];
+            glyph->advance = canvas->face->glyph->advance.x / 64.f;
+            glyph->field = outline_field(canvas->face, pixels, slot, &glyph->left, &glyph->top);
+            glyph->present = glyph->field || !canvas->face->glyph->outline.n_points;
+        }
+        status = nui_vk_load_msdf(vk, MSDF_SIDE, MSDF_SIDE, pixels);
+    }
+    free(pixels);
+    if (status == VK_SUCCESS)
+        canvas->atlas = atlas;
+    else
+        free(atlas);
+    return status;
+}
+
+/* Each frame emits either triangles or instances. Reset by clearing the active count. */
+typedef union ne_frame_arena {
+    nui_vk_vertex vertices[MAX_VERTICES];
+    nui_vk_shape_v1 shapes[262144];
+} ne_frame_arena_t;
 
 int canvas_open(preview_canvas *canvas, const char *font)
 {
-    return FT_Init_FreeType(&canvas->library) == 0 &&
-           FT_New_Face(canvas->library, font, 0, &canvas->face) == 0 &&
-           FT_Select_Charmap(canvas->face, FT_ENCODING_UNICODE) == 0;
+    canvas->arena = malloc(sizeof(ne_frame_arena_t));
+    canvas->glyph_cache = calloc(1, sizeof(*canvas->glyph_cache));
+    canvas->font_memory = malloc(sizeof(font_pool));
+    if (!canvas->arena || !canvas->glyph_cache || !canvas->font_memory) {
+        canvas_close(canvas);
+        return 0;
+    }
+    canvas->vertices = canvas->arena->vertices;
+    canvas->shapes = canvas->arena->shapes;
+    canvas->capacity = MAX_VERTICES;
+    canvas->shape_capacity = 262144;
+    font_pool *pool = canvas->font_memory;
+    font_pool_init(pool);
+    if (FT_New_Library(&pool->memory, &canvas->library) == 0) {
+        FT_Add_Default_Modules(canvas->library);
+        if (FT_New_Face(canvas->library, font, 0, &canvas->face) == 0 &&
+            FT_Select_Charmap(canvas->face, FT_ENCODING_UNICODE) == 0)
+            return 1;
+    }
+    canvas_close(canvas);
+    return 0;
 }
 
 void canvas_close(preview_canvas *canvas)
 {
-    free(canvas->vertices);
-    free(canvas->shapes);
-    if (canvas->glyph_cache) {
-        for (unsigned i = 0; i < GLYPH_CACHE_SLOTS; ++i)
-            free(canvas->glyph_cache->entry[i].spans);
-        free(canvas->glyph_cache);
-    }
+    free(canvas->atlas);
+    free(canvas->arena);
+    free(canvas->glyph_cache);
     if (canvas->face)
         FT_Done_Face(canvas->face);
     if (canvas->library)
-        FT_Done_FreeType(canvas->library);
+        FT_Done_Library(canvas->library);
+    free(canvas->font_memory);
     *canvas = (preview_canvas){0};
 }
 
@@ -84,9 +170,7 @@ static void remember(preview_canvas *canvas, FT_UInt glyph)
     if (pixels > MAX_CACHED_SPANS || bitmap->pitch < 0 ||
         (pixels && (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY || bitmap->num_grays != 256)))
         return;
-    glyph_span *spans = pixels ? malloc((size_t)pixels * sizeof(*spans)) : NULL;
-    if (pixels && !spans)
-        return;
+    glyph_span *spans = canvas->glyph_cache->spans[index];
     uint32_t count = 0;
     for (unsigned y = 0; pixels && y < bitmap->rows; ++y) {
         const unsigned char *row = bitmap->buffer + (size_t)bitmap->pitch * y;
@@ -98,7 +182,6 @@ static void remember(preview_canvas *canvas, FT_UInt glyph)
                 spans[count++] = (glyph_span){(uint16_t)x, (uint16_t)y, (uint16_t)(col-x), (uint16_t)alpha};
         }
     }
-    free(entry->spans);
     *entry = (cached_glyph){canvas->font_pixels,glyph,count,(float)view->advance.x/64.0f,
                             view->bitmap_left,view->bitmap_top,spans};
 }
@@ -110,7 +193,14 @@ static float width_pixels(preview_canvas *canvas, const char *text, uint32_t len
     uint32_t cursor = 0;
     FT_UInt previous = 0;
     while (cursor < length) {
-        FT_UInt glyph = FT_Get_Char_Index(face, nui_utf8_next(text, length, &cursor));
+        uint32_t codepoint = nui_utf8_next(text, length, &cursor);
+        FT_UInt glyph = FT_Get_Char_Index(face, codepoint);
+        const msdf_glyph *field = msdf_lookup(canvas, codepoint);
+        if (field) {
+            width += kerning(face, previous, glyph) + field->advance * canvas->font_pixels / MSDF_EM;
+            previous = glyph;
+            continue;
+        }
         cached_glyph *entry = canvas->modern ? cached(canvas,glyph) : NULL;
         if (!entry && FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT)) {
             canvas->failed = 1;
@@ -182,18 +272,8 @@ static void sdf(preview_canvas *canvas, nui_rect box, nui_rect clip, const float
     if (canvas->failed || box.width <= 0 || box.height <= 0 || clip.width <= 0 || clip.height <= 0)
         return;
     if (canvas->shape_count == canvas->shape_capacity) {
-        uint32_t capacity = canvas->shape_capacity ? canvas->shape_capacity * 2 : 4096;
-        if (capacity > 262144) {
-            canvas->failed = 1;
-            return;
-        }
-        nui_vk_shape_v1 *shapes = realloc(canvas->shapes, sizeof(*shapes) * capacity);
-        if (!shapes) {
-            canvas->failed = 1;
-            return;
-        }
-        canvas->shapes = shapes;
-        canvas->shape_capacity = capacity;
+        canvas->failed = 1;
+        return;
     }
     box = transform(canvas, box);
     clip = transform(canvas, clip);
@@ -229,18 +309,6 @@ static void quad(preview_canvas *canvas, nui_rect box, nui_rect clip, uint32_t c
     if (canvas->count > MAX_VERTICES - 6) {
         canvas->failed = 1;
         return;
-    }
-    if (canvas->count + 6 > canvas->capacity) {
-        uint32_t capacity = canvas->capacity ? canvas->capacity * 2 : 4096;
-        if (capacity > MAX_VERTICES)
-            capacity = MAX_VERTICES;
-        nui_vk_vertex *vertices = realloc(canvas->vertices, (size_t)capacity * sizeof(*vertices));
-        if (!vertices) {
-            canvas->failed = 1;
-            return;
-        }
-        canvas->vertices = vertices;
-        canvas->capacity = capacity;
     }
     float x = visible.x, y = visible.y, right = x + visible.width, bottom = y + visible.height;
     const float corners[6][2] = {{x, y}, {right, y}, {x, bottom}, {right, y}, {right, bottom}, {x, bottom}};
@@ -288,6 +356,28 @@ static void raster_bitmap(preview_canvas *canvas, const FT_Bitmap *bitmap, float
     }
 }
 
+static void paint_msdf(preview_canvas *canvas, const msdf_glyph *field, uint32_t codepoint, float origin,
+                       float baseline, nui_rect clip, uint32_t color)
+{
+    if (!field->field)
+        return;
+    float scale = (float)canvas->font_pixels / MSDF_EM;
+    float radii[] = {-7, MSDF_RANGE * scale, 0, 0};
+    nui_rect box = {origin + field->left * scale, baseline - field->top * scale,
+                    MSDF_CELL * scale, MSDF_CELL * scale};
+    if (intersect(box, clip).width <= 0)
+        return;
+    uint32_t before = canvas->shape_count, slot = msdf_slot(codepoint);
+    sdf(canvas, box, clip, radii, color, 0, 0, 0, 0, 0, 1);
+    if (canvas->shape_count == before)
+        return;
+    nui_vk_shape_v1 *shape = &canvas->shapes[before];
+    shape->radii[0] = -7;
+    shape->effect[0] = (float)(slot % MSDF_COLS) / MSDF_COLS;
+    shape->effect[1] = (float)(slot / MSDF_COLS) / MSDF_COLS;
+    shape->effect[2] = shape->effect[3] = 1.f / MSDF_COLS;
+}
+
 static void glyphs(preview_canvas *canvas, const char *text, uint32_t length,
                    float x, float baseline, nui_rect clip, uint32_t color)
 {
@@ -295,7 +385,16 @@ static void glyphs(preview_canvas *canvas, const char *text, uint32_t length,
     FT_UInt previous = 0;
     uint32_t cursor = 0;
     while (!canvas->failed && cursor < length && x < clip.x + clip.width + canvas->font_pixels) {
-        FT_UInt glyph = FT_Get_Char_Index(face, nui_utf8_next(text, length, &cursor));
+        uint32_t codepoint = nui_utf8_next(text, length, &cursor);
+        FT_UInt glyph = FT_Get_Char_Index(face, codepoint);
+        const msdf_glyph *field = msdf_lookup(canvas, codepoint);
+        if (field) {
+            x += kerning(face, previous, glyph);
+            paint_msdf(canvas, field, codepoint, x, baseline, clip, color);
+            x += field->advance * canvas->font_pixels / MSDF_EM;
+            previous = glyph;
+            continue;
+        }
         cached_glyph *entry = canvas->modern ? cached(canvas,glyph) : NULL;
         x += kerning(face, previous, glyph);
         float origin = roundf(x);
@@ -549,18 +648,56 @@ static void paint_modern(void *user, const nui_paint_item_v3 *item)
     } else if (fill && a->tone != NUI_TONE_CANVAS) {
         border = t->line;
     }
-    if (item->explicit_style.mask & NUI_STYLE_FOREGROUND)
-        fg = item->explicit_style.foreground;
+    const nui_style *style = &item->explicit_style;
+    if (style->mask & NUI_STYLE_FOREGROUND)
+        fg = style->foreground;
+    if (style->mask & NUI_STYLE_BACKGROUND)
+        fill = style->background;
+    if (style->mask & NUI_STYLE_BORDER)
+        border = style->border;
+    if (style->mask & NUI_STYLE_RADIUS)
+        for (unsigned i = 0; i < 4; ++i)
+            radii[i] = style->radius * s;
+    nui_visual visual = {.shimmer = -1};
+    nui_visual_read(canvas->visual_ui, item->handle, &visual);
+    if (visual.spread > 0 && (visual.glow & 255u))
+        canvas_glow(canvas, box, parent, (visual.power_save ? fminf(visual.spread, 3) : visual.spread) * s,
+                    visual.glow);
+    float width = style->mask & NUI_STYLE_BORDER_WIDTH ? style->border_width * s : border ? .9f * s : 0;
     float alpha = .44f + item->enabled * .56f;
     uint32_t bottom = (a->flags & NUI_GRADIENT) && fill ? blend(fill, t->canvas, .30f) : fill;
-    if (fill || border || a->elevation)
-        sdf(canvas, box, parent, radii, fill, bottom, border, border ? .9f*s : 0,
+    if (item->handle == canvas->glass_panel && !canvas->pil_tasarrufu && canvas->backdrop_count) {
+        uint32_t before = canvas->shape_count;
+        sdf(canvas, box, parent, radii, (fill & ~255u) | 152u, 0, 0, 0, 0, 0, 1);
+        if (canvas->shape_count != before) {
+            nui_vk_shape_v1 *shape = &canvas->shapes[before];
+            shape->radii[0] = -6;
+            shape->effect[0] = (float)canvas->pixel_width;
+            shape->effect[1] = (float)canvas->pixel_height;
+            shape->effect[3] = 0;
+            fill = bottom = 0;
+        }
+    }
+    if (fill || width || a->elevation)
+        sdf(canvas, box, parent, radii, fill, bottom, border, width,
             a->flags & NUI_HIGHLIGHT ? .13f : .0f, edges[a->elevation]*s, alpha);
+    if (item->handle == canvas->backdrop_end)
+        canvas->backdrop_count = canvas->shape_count;
     if (item->focus > .001f && (kind == NUI_BUTTON || kind == NUI_TEXTBOX || kind == NUI_SWITCH || kind == NUI_SLIDER)) {
         nui_rect ring = {box.x-2*s,box.y-2*s,box.width+4*s,box.height+4*s};
         sdf(canvas, ring, parent, radii, 0, 0, t->accent, 1.25f*s, 0, 0, item->focus * .92f);
     }
     indicators(canvas, item, box, clip, alpha);
+    if (visual.graph_count)
+        canvas_sparkline(canvas, clip, visual.graph, visual.graph_count, t->accent);
+    canvas_shimmer(canvas, clip, visual.shimmer);
+    if (visual.burst_duration) {
+        nui_particle_burst burst = {clip, visual.burst_start, visual.burst_seed, visual.burst_duration};
+        uint32_t power = canvas->pil_tasarrufu;
+        canvas->pil_tasarrufu |= visual.power_save;
+        canvas_particles(canvas, &burst, visual.now);
+        canvas->pil_tasarrufu = power;
+    }
     base.item.style.foreground = (fg & ~255u) | (uint32_t)((fg & 255u) * alpha);
     base.item.style.font_size = item->explicit_style.mask & NUI_STYLE_FONT_SIZE ?
         item->explicit_style.font_size : a->version ? roles[a->typography] : 16;
@@ -571,14 +708,128 @@ static void paint_modern(void *user, const nui_paint_item_v3 *item)
 int canvas_draw_modern(preview_canvas *canvas, nui_context *ui, uint32_t width, uint32_t height, float zoom, float opacity)
 {
     canvas->modern = 1;
-    if (!canvas->glyph_cache)
-        canvas->glyph_cache = calloc(1,sizeof(*canvas->glyph_cache));
     canvas->failed = 0;
     canvas->shape_count = 0;
+    canvas->backdrop_count = 0;
+    canvas->pixel_width = width;
+    canvas->pixel_height = height;
     canvas->zoom = zoom;
     canvas->opacity = opacity;
     canvas->origin_x = width / 2.0f;
     canvas->origin_y = height / 2.0f;
+    canvas->visual_ui = ui;
     nui_get_tokens(ui, &canvas->tokens);
-    return nui_visit_v3(ui, paint_modern, canvas) == NUI_OK && !canvas->failed;
+    int result = nui_visit_v3(ui, paint_modern, canvas) == NUI_OK && !canvas->failed;
+    canvas->visual_ui = NULL;
+    canvas->rounded_count = 0;
+    return result;
+}
+
+void canvas_fill(preview_canvas *canvas, nui_rect box, nui_rect clip, float radius, uint32_t color)
+{
+    quad(canvas, box, clip, color, radius, 0, 1);
+}
+
+void canvas_outline(preview_canvas *canvas, nui_rect box, nui_rect clip, uint32_t color)
+{
+    quad(canvas, box, clip, color, 0, 1, 1);
+}
+
+void canvas_glow(preview_canvas *canvas, nui_rect box, nui_rect clip, float spread, uint32_t color)
+{
+    float radius = box.height * .5f;
+    float radii[] = {radius, radius, radius, radius};
+    uint32_t before = canvas->shape_count;
+    sdf(canvas, box, clip, radii, 0, 0, color, 0, 0, spread, 1);
+    if (canvas->shape_count != before)
+        canvas->shapes[before].effect[3] = -1;
+}
+
+static nui_vk_shape_v1 *effect_shape(preview_canvas *canvas, nui_rect box, nui_rect clip, float kind,
+                                     uint32_t color)
+{
+    float radii[] = {kind, 0, 0, 0};
+    uint32_t before = canvas->shape_count;
+    sdf(canvas, box, clip, radii, color, 0, 0, 0, 0, 0, 1);
+    if (canvas->shape_count == before)
+        return NULL;
+    nui_vk_shape_v1 *shape = &canvas->shapes[before];
+    shape->radii[0] = kind;
+    return shape;
+}
+
+void canvas_path(preview_canvas *canvas, nui_rect clip, float x1, float y1, float x2, float y2,
+                 float stroke, uint32_t color)
+{
+    float pad = stroke * .5f + 1;
+    nui_rect box = {fminf(x1, x2) - pad, fminf(y1, y2) - pad,
+                    fabsf(x2 - x1) + 2 * pad, fabsf(y2 - y1) + 2 * pad};
+    nui_vk_shape_v1 *shape = effect_shape(canvas, box, clip, -2, color);
+    if (!shape)
+        return;
+    shape->radii[1] = stroke * canvas->zoom * .5f;
+    shape->effect[0] = (x1 - box.x) * canvas->zoom;
+    shape->effect[1] = (y1 - box.y) * canvas->zoom;
+    shape->effect[2] = (x2 - box.x) * canvas->zoom;
+    shape->effect[3] = (y2 - box.y) * canvas->zoom;
+}
+
+void canvas_sparkline(preview_canvas *canvas, nui_rect box, const float *samples, uint32_t count, uint32_t color)
+{
+    if (!samples || count < 2 || count > 256)
+        return;
+    float dx = box.width / (count - 1);
+    for (uint32_t i = 1; i < count; ++i) {
+        float x = box.x + (i - 1) * dx;
+        float a = (1 - fminf(1, fmaxf(0, samples[i - 1]))) * (box.height - 4) + 2;
+        float b = (1 - fminf(1, fmaxf(0, samples[i]))) * (box.height - 4) + 2;
+        nui_vk_shape_v1 *shape = effect_shape(canvas, (nui_rect){x, box.y, dx, box.height}, box,
+                                             -3, (color & 0xffffff00u) | 94u);
+        if (shape) {
+            shape->effect[0] = a * canvas->zoom;
+            shape->effect[1] = b * canvas->zoom;
+            shape->effect[3] = 0;
+        }
+        canvas_path(canvas, box, x, box.y + a, x + dx, box.y + b, 1.6f, color);
+    }
+}
+
+void canvas_shimmer(preview_canvas *canvas, nui_rect bounds, float progress)
+{
+    if (progress < 0 || progress >= 1)
+        return;
+    nui_vk_shape_v1 *shape = effect_shape(canvas, bounds, bounds, -4, 0xffffff30u);
+    if (shape) {
+        shape->effect[0] = progress;
+        shape->effect[3] = 0;
+    }
+}
+
+int canvas_particles(preview_canvas *canvas, const nui_particle_burst *burst, uint64_t now)
+{
+    if (!burst->duration || now < burst->started || now - burst->started >= burst->duration)
+        return 0;
+    float t = (float)(now - burst->started) / burst->duration;
+    uint32_t state = burst->seed;
+    uint32_t count = canvas->pil_tasarrufu ? 8 : 32;
+    nui_rect box = burst->bounds;
+    for (uint32_t i = 0; i < count; ++i) {
+        state = state * 1664525u + 1013904223u;
+        float angle = (float)(state >> 16) * (6.2831853f / 65536);
+        float speed = 10 + (state & 31);
+        float x = box.x + box.width * .21f + cosf(angle) * speed * t;
+        float y = box.y + box.height * .5f + sinf(angle) * speed * t + t * t * 10;
+        uint32_t color = (i % 2 ? 0xe5192600u : 0xffa0a600u) | (uint32_t)((1 - t) * 255);
+        canvas_fill(canvas, (nui_rect){x, y, 3, 3}, box, 1.5f, color);
+    }
+    return 1;
+}
+
+void canvas_hud_text(preview_canvas *canvas, nui_rect box, const char *text, uint32_t color)
+{
+    nui_paint_item_v2 entry = {.item = {
+        .kind = NUI_TEXT, .text = text, .text_bytes = (uint32_t)strlen(text),
+        .style = {.foreground = color, .font_size = 13}
+    }};
+    paint_text(canvas, &entry, box, box, NULL);
 }

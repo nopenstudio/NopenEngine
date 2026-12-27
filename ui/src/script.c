@@ -21,6 +21,9 @@ struct nui_script {
     nui_handle read_value, write_value;
     float pending_value;
     uint32_t value_dirty;
+    nui_handle visual, grid_child;
+    uint32_t effect_dirty, glow, burst_ms, rows, columns;
+    float glow_spread, sample;
     uint32_t text_dirty, theme_dirty, pending_bytes;
     char pending_text[NUI_TEXT_LIMIT + 1u];
     char error[512];
@@ -173,6 +176,93 @@ static np_status NP_CALL write_value(np_context *ctx, const np_api_v1 *api, cons
     return NP_OK;
 }
 
+enum { SCRIPT_GRAPH = 1, SCRIPT_GLOW = 2, SCRIPT_GRID = 4, SCRIPT_BURST = 8 };
+
+static np_status two_ints(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call,
+                          uint64_t values[2])
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        uint32_t tag;
+        np_status status = api->inspect(ctx, call->explicit_args[i], &tag, &values[i]);
+        if (status != NP_OK)
+            return status;
+        if (tag != NP_TAG_INT)
+            return NP_E_TYPE;
+    }
+    return NP_OK;
+}
+
+static np_status NP_CALL append_sample(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !nui_slot(script->ui, script->visual))
+        return NP_E_PERMISSION;
+    uint64_t value;
+    np_status status = read_int(ctx, api, call, &value);
+    if (status != NP_OK)
+        return status;
+    if (value > 1000)
+        return NP_E_RANGE;
+    script->sample = (float)value / 1000;
+    script->effect_dirty |= SCRIPT_GRAPH;
+    return NP_OK;
+}
+
+static np_status NP_CALL set_glow(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !nui_slot(script->ui, script->visual))
+        return NP_E_PERMISSION;
+    uint64_t values[2];
+    np_status status = two_ints(ctx, api, call, values);
+    if (status != NP_OK)
+        return status;
+    if (values[0] > UINT32_MAX || values[1] > 32)
+        return NP_E_RANGE;
+    script->glow = (uint32_t)values[0];
+    script->glow_spread = (float)values[1];
+    script->effect_dirty |= SCRIPT_GLOW;
+    return NP_OK;
+}
+
+static np_status NP_CALL start_burst(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !nui_slot(script->ui, script->visual))
+        return NP_E_PERMISSION;
+    uint64_t value;
+    np_status status = read_int(ctx, api, call, &value);
+    if (status != NP_OK)
+        return status;
+    if (value < 250 || value > 450)
+        return NP_E_RANGE;
+    script->burst_ms = (uint32_t)value;
+    script->effect_dirty |= SCRIPT_BURST;
+    return NP_OK;
+}
+
+static np_status NP_CALL set_grid(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    uint32_t slot = script ? nui_slot(script->ui, script->grid_child) : 0;
+    if (!slot)
+        return NP_E_PERMISSION;
+    nui_node *child = &script->ui->nodes[slot], *parent = &script->ui->nodes[child->parent];
+    if (parent->kind != NUI_GRID)
+        return NP_E_PERMISSION;
+    uint64_t values[2];
+    np_status status = two_ints(ctx, api, call, values);
+    if (status != NP_OK)
+        return status;
+    if (!values[0] || !values[1] || values[0] > parent->layout.rows - child->layout.row ||
+        values[1] > parent->layout.columns - child->layout.column)
+        return NP_E_RANGE;
+    script->rows = (uint32_t)values[0];
+    script->columns = (uint32_t)values[1];
+    script->effect_dirty |= SCRIPT_GRID;
+    return NP_OK;
+}
+
 #include "ui_manifest.h"
 
 static const np_module_v1 module = {
@@ -247,6 +337,26 @@ nui_status nui_script_open_v2(nui_context *ui, const nui_script_binding_v2 *bind
     return status;
 }
 
+nui_status nui_script_open_v3(nui_context *ui, const nui_script_binding_v3 *binding, const char *path,
+                             nui_script **out, char *diagnostic, uint32_t capacity)
+{
+    if (!binding || binding->base.version != NUI_SCRIPT_BINDING_V3 || !out)
+        return NUI_INVALID;
+    if ((binding->visual && !nui_slot(ui, binding->visual)) ||
+        (binding->grid_child && !nui_slot(ui, binding->grid_child)))
+        return NUI_INVALID_HANDLE;
+    nui_script_binding_v2 base = binding->base;
+    base.version = NUI_SCRIPT_BINDING_V2;
+    nui_script *script;
+    nui_status status = nui_script_open_v2(ui, &base, path, &script, diagnostic, capacity);
+    if (status == NUI_OK) {
+        script->visual = binding->visual;
+        script->grid_child = binding->grid_child;
+        *out = script;
+    }
+    return status;
+}
+
 void nui_script_close(nui_script *script)
 {
     if (script) {
@@ -265,7 +375,7 @@ nui_status nui_script_dispatch(nui_script *script, const nui_event *event)
     nui_status status = nui_bounds(script->ui, event->source, &bounds);
     if (status != NUI_OK)
         return status;
-    script->text_dirty = script->theme_dirty = script->value_dirty = 0;
+    script->text_dirty = script->theme_dirty = script->value_dirty = script->effect_dirty = 0;
     script->pending_state_bits = script->state_bits;
     script->pending_theme = nui_get_theme(script->ui);
     script->error[0] = 0;
@@ -284,6 +394,14 @@ nui_status nui_script_dispatch(nui_script *script, const nui_event *event)
         nui_set_value(script->ui, script->write_value, script->pending_value);
     if (script->theme_dirty)
         nui_set_theme(script->ui, script->pending_theme);
+    if (script->effect_dirty & SCRIPT_GRID)
+        nui_grid_span(script->ui, script->grid_child, script->rows, script->columns);
+    if (script->effect_dirty & SCRIPT_GLOW)
+        nui_glow(script->ui, script->visual, script->glow, script->glow_spread);
+    if (script->effect_dirty & SCRIPT_GRAPH)
+        nui_graph_push(script->ui, script->visual, script->sample);
+    if (script->effect_dirty & SCRIPT_BURST)
+        nui_burst(script->ui, script->visual, script->burst_ms, (uint32_t)script->ui->now);
     script->state_bits = script->pending_state_bits;
     return NUI_OK;
 }

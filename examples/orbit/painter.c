@@ -61,13 +61,6 @@ float orbit_dock_width(const orbit_host *a)
     return fminf(660,a->width-48);
 }
 
-nui_rect orbit_home_list(const orbit_host *a)
-{
-    float left=fmaxf(32,(a->width-976)*.5f);
-    float total=a->width-2*left;
-    return (nui_rect){left+total*.45f+18,a->height*.24f,total*.55f-18,fminf(360,a->height*.58f)};
-}
-
 float orbit_task_top(const orbit_host *a)
 {
     return a->height>=600?287:240;
@@ -84,49 +77,6 @@ static void dock(orbit_host *a,nui_context *u,nui_handle root)
         label(u,root,x+inset,y,cell-inset,37,choices[i],NUI_BODY,selected==i?NUI_TONE_AUTO:NUI_TONE_MUTED);
         if (selected==i)
             rect(u,root,x+16,y+37,cell-32,3,NUI_TONE_ACCENT);
-    }
-}
-
-static void home(orbit_host *a,nui_context *u,nui_handle root)
-{
-    nui_rect list=orbit_home_list(a);
-    float x=fmaxf(32,(a->width-976)*.5f),y=list.y,w=list.x-x-18;
-    rect(u,root,x,y,w,253,NUI_TONE_CARD);
-    label(u,root,x+20,y+11,w-38,31,"Magma donanım durumu",NUI_HEADING,0);
-    const char *names[]={"CPU","Sıcaklık","GPU","RAM","Ağ"};
-    char values[5][48];
-    int readings[]={a->telemetry.cpu,a->telemetry.temperature,a->telemetry.gpu};
-    for (unsigned i=0;i<3;++i)
-        if (readings[i]<0) snprintf(values[i],48,"Ölçüm yok");
-        else snprintf(values[i],48,i==1?"%d °C":"%%%d",readings[i]);
-    snprintf(values[3],48,"%u / %u MiB",a->telemetry.ram_used_mib,a->telemetry.ram_total_mib);
-    snprintf(values[4],48,"%s",a->telemetry.network<0?"Ölçüm yok":a->telemetry.network?"Bağlı":"Bağlantı yok");
-    for (unsigned i=0;i<5;++i) {
-        float dy=y+48+i*38;
-        label(u,root,x+20,dy,w*.44f,32,names[i],NUI_BODY,0);
-        label(u,root,x+w*.48f,dy,w*.47f,32,values[i],NUI_BODY,NUI_TONE_MUTED);
-    }
-    rect(u,root,list.x,list.y,list.width,list.height,NUI_TONE_CARD);
-    label(u,root,list.x+20,list.y+12,list.width-40,34,"Görev Listesi",NUI_HEADING,0);
-    if (!a->note_count) {
-        label(u,root,list.x+20,list.y+61,list.width-40,38,"Not Defteri’ne eklenen görevler burada görünür.",NUI_BODY,NUI_TONE_MUTED);
-        return;
-    }
-    unsigned rows=(unsigned)((list.height-68)/36);
-    for (unsigned row=0;row<rows && row+a->note_scroll<a->note_count;++row) {
-        orbit_note *note=&a->notes[a->note_count-row-a->note_scroll-1];
-        float dy=list.y+58+36*row;
-        rect(u,root,list.x+16,dy+6,22,22,note->done?NUI_TONE_ACCENT:NUI_TONE_ELEVATED);
-        if (note->done)
-            label(u,root,list.x+20,dy+2,18,28,"✓",NUI_BODY,NUI_TONE_AUTO);
-        label(u,root,list.x+50,dy,list.width-150,33,note->text,NUI_BODY,note->done?NUI_TONE_MUTED:0);
-        label(u,root,list.x+list.width-100,dy,90,33,note->done?"Yapıldı":"Bekliyor",NUI_LABEL,NUI_TONE_MUTED);
-    }
-    if (a->note_count>rows) {
-        char count[40];
-        snprintf(count,sizeof(count),"%u–%u / %u",a->note_scroll+1,
-                 a->note_count<a->note_scroll+rows?a->note_count:a->note_scroll+rows,a->note_count);
-        label(u,root,list.x+20,list.y+list.height-30,150,25,count,NUI_LABEL,NUI_TONE_MUTED);
     }
 }
 
@@ -467,15 +417,25 @@ int orbit_canvas(orbit_host *a)
         ++a->frames;
         return 1;
     }
-    nui_context *ui=NULL;
-    nui_handle root=orbit_base(&ui);
+    if (a->root)
+        nui_node_destroy(a->ui, a->root);
+    if (!a->ui)
+        a->root = orbit_base(&a->ui);
+    else if (nui_node_create(a->ui, NUI_PANEL, &a->root) != NUI_OK ||
+             nui_set_root(a->ui, a->root) != NUI_OK ||
+             nui_set_appearance(a->ui, a->root, &(nui_appearance){
+                 .version = 1, .tone = NUI_TONE_CANVAS}) != NUI_OK)
+        return 0;
+    nui_context *ui = a->ui;
+    nui_handle root = a->root;
     if (!root || nui_resize(ui,a->width,a->height,1)!=NUI_OK) {
-        nui_destroy(ui);
         return 0;
     }
     canvas_scale(&a->canvas,ui,1);
+    nui_set_tokens(ui, &orbit_palette);
+    a->canvas.glass_panel = a->canvas.backdrop_end = 0;
     float x=a->width-182;
-    if (a->model.mode!=ORBIT_CONTENT) {
+    if (a->model.mode!=ORBIT_CONTENT && a->model.mode!=ORBIT_COCKPIT) {
         if (a->model.mode!=ORBIT_DECK) {
             rect(ui,root,x,23,153,35,NUI_TONE_CARD);
             label(ui,root,x+13,24,141,34,"Boşta · 0 FPS",NUI_LABEL,NUI_TONE_MUTED);
@@ -483,7 +443,7 @@ int orbit_canvas(orbit_host *a)
         dock(a,ui,root);
     }
     switch (a->model.mode) {
-    case ORBIT_COCKPIT: home(a,ui,root); break;
+    case ORBIT_COCKPIT: orbit_home(a,ui,root); break;
     case ORBIT_DECK:
         gallery(a,ui,root);
         if (a->drag>=0) {
@@ -506,7 +466,7 @@ int orbit_canvas(orbit_host *a)
         overlay.surface=0x14161de8;
         nui_set_tokens(ui,&overlay);
         if (a->model.resume==ORBIT_COCKPIT)
-            home(a,ui,root);
+            orbit_home(a,ui,root);
         if (a->model.resume==ORBIT_TASKS)
             task_manager(a,ui,root);
         layer(a,ui,root);
@@ -523,13 +483,30 @@ int orbit_canvas(orbit_host *a)
     }
     default: break;
     }
-    const void *pixels=NULL;
-    int ok=canvas_draw_modern(&a->canvas,ui,a->width,a->height,1,1) &&
-           nui_vk_read_shapes_damage_v1(a->vk,a->width,a->height,a->canvas.shapes,a->canvas.shape_count,
-               a->reference_full || a->force_full,&pixels,&a->gpu_damage)==VK_SUCCESS;
-    nui_destroy(ui);
-    if (!ok)
+    uint64_t start = orbit_cpu_ns();
+    nui_rect bounds;
+    if (nui_bounds(ui, root, &bounds) != NUI_OK)
         return 0;
+    a->layout_ms = (float)(orbit_cpu_ns() - start) / 1000000.0f;
+    if (!canvas_draw_modern(&a->canvas, ui, a->width, a->height, 1, 1))
+        return 0;
+    if (a->model.mode == ORBIT_COCKPIT)
+        orbit_home_effects(a);
+    const void *pixels = NULL;
+    if (a->canvas.failed)
+        return 0;
+    int full = a->reference_full || a->force_full;
+    VkResult status;
+    if (a->canvas.glass_panel && a->canvas.backdrop_count && !a->canvas.pil_tasarrufu)
+        status = nui_vk_read_glass_v1(a->vk, a->width, a->height, a->canvas.shapes, a->canvas.shape_count,
+                                      a->canvas.backdrop_count, full, &pixels, &a->gpu_damage);
+    else
+        status = nui_vk_read_shapes_damage_v1(a->vk, a->width, a->height, a->canvas.shapes,
+                                              a->canvas.shape_count, full, &pixels, &a->gpu_damage);
+    if (status != VK_SUCCESS) {
+        fprintf(stderr, "nopenium-orbit: VkResult=%d\n", status);
+        return 0;
+    }
     copy_ui(a,pixels);
     scene_images(a);
     if (a->model.mode==ORBIT_DECK) {

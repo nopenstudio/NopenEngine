@@ -104,17 +104,21 @@ static float project_x(orbit_projection p,float u)
     return p.x+x*cosf(theta)*820/(820+p.depth-x*sinf(theta));
 }
 
-static int damage_test(orbit_host *a)
+static int damage_test(orbit_host *a, int graph)
 {
     size_t bytes=(size_t)a->width*a->height*4;
     uint32_t *partial=malloc(bytes);
     if (!partial)
         return 0;
-    a->telemetry.cpu=a->telemetry.cpu==37?82:37;
+    if (graph)
+        a->cpu_history[31] = .55f;
+    else
+        a->telemetry.cpu=a->telemetry.cpu==37?82:37;
     a->model.changed=1;
     int ok=iterate(a,45);
     nui_vk_damage_v1 gpu=a->gpu_damage;
     struct npi_damage composed=a->damage;
+    unsigned draws = nui_vk_draw_calls(a->vk);
     memcpy(partial,a->image,bytes);
     a->reference_full=1;
     ok=ok && orbit_canvas(a);
@@ -124,10 +128,11 @@ static int damage_test(orbit_host *a)
         mismatches+=partial[i]!=a->image[i];
     free(partial);
     double percentage=100.0*gpu.rect.extent.width*gpu.rect.extent.height/(a->width*a->height);
-    printf("DAMAGE telemetri GPU x=%d y=%d %ux%u area=%.4f%% LOAD_OP_%s, KMS rect %u,%u %ux%u, pixel_diff=%zu\n",
+    printf("DAMAGE %s GPU x=%d y=%d %ux%u area=%.4f%% LOAD_OP_%s, KMS rect %u,%u %ux%u, pixel_diff=%zu draw_calls=%u\n",
+           graph ? "sparkline" : "telemetri",
            gpu.rect.offset.x,gpu.rect.offset.y,gpu.rect.extent.width,gpu.rect.extent.height,
-           percentage,gpu.loaded?"LOAD":"CLEAR",composed.x,composed.y,composed.width,composed.height,mismatches);
-    return ok && gpu.loaded && percentage>0 && percentage<15 && composed.width && !mismatches;
+           percentage,gpu.loaded?"LOAD":"CLEAR",composed.x,composed.y,composed.width,composed.height,mismatches,draws);
+    return ok && draws == 1 && gpu.loaded && percentage>0 && percentage<15 && composed.width && !mismatches;
 }
 
 static int group_test(orbit_host *a,int slot)
@@ -138,6 +143,11 @@ static int group_test(orbit_host *a,int slot)
     CHECK(leader>=0);
     if (!leader) {
         signal(SIGTERM,SIG_DFL);
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGTERM);
+        if (sigprocmask(SIG_UNBLOCK, &signals, NULL))
+            _exit(1);
         close(alive[0]);
         close(started[0]);
         if (setsid()<0) _exit(1);
@@ -179,6 +189,8 @@ int orbit_verify(orbit_host *a,const char *dir)
     a->telemetry_due=orbit_time()+1000;
     CHECK(iterate(a,35));
     CHECK(a->frames==1);
+    printf("EV initial draw_calls=%u layout_ms=%.6f\n", nui_vk_draw_calls(a->vk), a->layout_ms);
+    CHECK(nui_vk_draw_calls(a->vk) <= 4);
     uint64_t baseline=a->frames, stamp=orbit_time();
     CHECK(iterate(a,320));
     CHECK(a->frames==baseline);
@@ -193,7 +205,24 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(capture(a,dir,"cockpit"));
     printf("PASS cockpit legacy pixels=%u RAM=%u MiB\n",old,a->telemetry.ram_total_mib);
 
-    CHECK(damage_test(a));
+    CHECK(damage_test(a, 0) && damage_test(a, 1));
+    a->cpu_history[31] = .73f;
+    a->model.changed = 1;
+    CHECK(iterate(a, 35));
+    orbit_key(a, NPI_F12, 0);
+    CHECK(iterate(a, 30) && capture(a, dir, "devtools"));
+    orbit_key(a, NPI_F12, 0);
+    nui_rect task_box = orbit_home_list(a);
+    a->telemetry_due = orbit_time() + 2000;
+    CHECK(mouse(a, task_box.x + task_box.width - 45, task_box.y + 25) && a->shimmer_duration);
+    uint64_t shimmer_frames = a->frames;
+    CHECK(iterate(a, 380) && !a->shimmer_duration && a->frames > shimmer_frames);
+    baseline = a->frames;
+    stamp = orbit_time();
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE shimmer ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
+    orbit_key(a, NPI_ESCAPE, 0);
     float cell=orbit_dock_width(a)/5, left=(a->width-5*cell)/2, dock_y=a->height-47.0f;
     CHECK(mouse(a,left+3.5f*cell,dock_y) && a->model.mode==ORBIT_REALM && a->model.realm==1);
     CHECK(orbit_realms[1].start(NULL)==-ENOTSUP && orbit_realms[2].status(NULL)==ORBIT_OFF);
@@ -370,7 +399,16 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(mouse(a,left+.5f*cell,dock_y) && a->model.mode==ORBIT_COCKPIT);
     nui_rect list=orbit_home_list(a);
     CHECK(mouse(a,list.x+29,list.y+68) && a->notes[0].done);
+    CHECK(a->burst.duration == 350 && capture(a,dir,"home-particles"));
+    a->telemetry_due = orbit_time() + 2000;
+    uint64_t burst_frames = a->frames;
+    CHECK(iterate(a, 410) && !a->burst.duration && a->frames > burst_frames);
     CHECK(capture(a,dir,"home"));
+    baseline = a->frames;
+    stamp = orbit_time();
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE particles ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
     orbit_host reopened={.notes_file=note_file};
     orbit_notes_load(&reopened);
     CHECK(reopened.note_count==1 && reopened.notes[0].done && !strcmp(reopened.notes[0].text,"İğüş ÇÖ"));

@@ -66,6 +66,32 @@ NUI_API nui_status nui_place(nui_context *, nui_handle, const nui_rect *);
 NUI_API nui_status nui_set_tokens(nui_context *, const nui_tokens *);
 NUI_API void nui_get_tokens(const nui_context *, nui_tokens *);
 
+/* Track sizes are DIP for PX, weights for FR, and content-sized for AUTO.
+ * A NULL axis preserves the original equal surplus distribution. */
+enum { NUI_TRACK_AUTO, NUI_TRACK_PX, NUI_TRACK_FR };
+typedef struct { uint32_t unit; float size; } nui_track;
+typedef struct { float left, top, right, bottom; } nui_insets;
+NUI_API nui_status nui_grid_tracks(nui_context *, nui_handle, const nui_track *rows,
+                                   const nui_track *columns);
+NUI_API nui_status nui_grid_span(nui_context *, nui_handle, uint32_t rows, uint32_t columns);
+NUI_API nui_status nui_layer(nui_context *, nui_handle, int32_t z_index, uint32_t sticky);
+NUI_API nui_status nui_safe_area(nui_context *, const nui_insets *);
+
+#define NUI_GRAPH_SAMPLES 32u
+typedef struct {
+    float graph[NUI_GRAPH_SAMPLES], spread, shimmer;
+    uint64_t burst_start, now;
+    uint32_t glow, graph_count, burst_duration, burst_seed, power_save;
+} nui_visual;
+
+/* Read-only snapshot, including from a paint visitor. Shimmer is -1 when idle. */
+NUI_API nui_status nui_visual_read(const nui_context *, nui_handle, nui_visual *);
+NUI_API nui_status nui_glow(nui_context *, nui_handle, uint32_t color, float spread);
+NUI_API nui_status nui_graph_push(nui_context *, nui_handle, float value);
+NUI_API nui_status nui_burst(nui_context *, nui_handle, uint32_t milliseconds, uint32_t seed);
+NUI_API nui_status nui_shimmer(nui_context *, nui_handle, uint32_t milliseconds);
+NUI_API void nui_power_save(nui_context *, uint32_t enabled);
+
 #ifdef __cplusplus
 }
 #endif

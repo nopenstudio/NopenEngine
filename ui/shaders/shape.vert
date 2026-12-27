@@ -35,14 +35,14 @@ void main() {
                                     vec2(1,0), vec2(1,1), vec2(0,1));
     float bleed = corners.x < 0 ? 0 : effects.z > 0 ? effects.z * 3.6 + 1 : 1;
     vec2 lo = max(clipRect.xy, box.xy - bleed);
-    vec2 hi = min(clipRect.zw, box.xy + box.zw + bleed + vec2(0, effects.z));
+    vec2 hi = min(clipRect.zw, box.xy + box.zw + bleed + vec2(0, corners.x < 0 ? 0 : effects.z));
     pixel = mix(lo, max(lo, hi), points[gl_VertexIndex]);
     gl_Position = vec4(pixel * frame.scale - 1, 0, 1);
     dimensions = box;
     radii = corners;
     top = surfaceColor(firstColor);
     bottom = corners.x < 0 ? top : surfaceColor(lastColor);
-    edge = effects.x == 0 ? vec4(0) : surfaceColor(borderColor);
+    edge = effects.x == 0 && effects.w >= 0 ? vec4(0) : surfaceColor(borderColor);
     parameters = effects;
     roundBox1 = roundedBox1;
     roundRadii1 = roundedCorners1;
