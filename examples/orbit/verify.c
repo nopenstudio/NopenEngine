@@ -158,9 +158,15 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(settle(a) && a->model.edge==0 && a->model.velocity==0);
     printf("PASS orbit clients=%u yaw=%.1f° edge 0.25 center=%.2f Q/E\n",loaded(a),fabsf(side.angle),advanced);
 
-    orbit_key(a,NPI_SUPER_UP,0);
+    unsigned target=a->model.selected>0?a->model.selected-1:1;
+    orbit_projection target_card=orbit_geometry(&a->model,target,a->width,a->height);
+    /* A click must keep its selection while the previous edge motion settles. */
+    orbit_pointer(a,target_card.x,target_card.y,NPI_DOWN);
+    CHECK(a->drag==(int)target);
+    a->model.velocity=-.35f;
+    orbit_pointer(a,target_card.x,target_card.y,NPI_UP);
     baseline=a->frames;
-    CHECK(settle(a) && a->model.depth==0 && a->model.mode==ORBIT_CONTENT);
+    CHECK(settle(a) && a->model.depth==0 && a->model.mode==ORBIT_CONTENT && a->model.selected==target);
     CHECK(capture(a,dir,"content"));
     uint64_t animated=a->frames-baseline;
     CHECK(animated>2);

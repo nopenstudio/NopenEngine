@@ -273,6 +273,7 @@ static void dive(orbit_host *a)
     orbit_scene *scene=&a->model.scenes[a->model.selected];
     orbit_hold(a,scene->left,0);
     orbit_hold(a,scene->right,0);
+    a->model.velocity=0;
     switch_view(a,ORBIT_CONTENT);
 }
 

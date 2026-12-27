@@ -21,7 +21,7 @@ typedef struct {
 static nui_handle widget(worker *w,nui_kind kind,float x,float y,float width,float height,const char *text,
                          uint32_t typography,uint32_t tone)
 {
-    nui_handle node=orbit_item(w->ui,w->root,kind,(nui_rect){x,y,width,height},text,typography,tone);
+    nui_handle node=orbit_item(w->ui,w->root,kind,(nui_rect){x,y,width,height},kind==NUI_SWITCH?NULL:text,typography,tone);
     if (node && text && (kind==NUI_BUTTON || kind==NUI_SWITCH))
         nui_set_access_label(w->ui,node,text,(uint32_t)strlen(text));
     return node;
