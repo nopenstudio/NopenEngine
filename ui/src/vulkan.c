@@ -1,26 +1,32 @@
 #include "nopenui/vulkan.h"
 #include "ui_shaders.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define NUI_VERTEX_LIMIT 2000000u
+#define DAMAGE_HISTORY 8u
 
 typedef struct {
     VkImageView view;
     VkFramebuffer framebuffer;
     VkSemaphore rendered;
+    uint64_t frame;
 } swap_image;
 
 typedef struct {
     VkSwapchainKHR chain;
-    VkRenderPass pass;
+    VkRenderPass pass, load_pass;
     VkPipeline pipeline;
     swap_image *images;
     uint32_t count;
     VkExtent2D extent;
     uint32_t srgb;
+    uint64_t frame;
+    VkRect2D history[DAMAGE_HISTORY];
 } swap_resources;
 
 typedef struct {
@@ -45,9 +51,17 @@ struct nui_vk {
     VkFence submitted;
     VkPipelineLayout pipeline_layout;
     swap_resources swap;
-    vertex_buffer vertices;
+    vertex_buffer vertices, readback;
+    VkImage offscreen_image;
+    VkDeviceMemory offscreen_memory;
+    int offscreen, shapes;
     uint32_t width, height;
+    uint64_t encode_ns;
     int recreate;
+    VkBool32 incremental_present;
+    nui_vk_shape_v1 *previous;
+    uint32_t previous_count, previous_capacity;
+    int retained;
 };
 
 static void destroy_swap(VkDevice device, swap_resources *swap)
@@ -59,8 +73,10 @@ static void destroy_swap(VkDevice device, swap_resources *swap)
     }
     free(swap->images);
     vkDestroyPipeline(device, swap->pipeline, NULL);
+    vkDestroyRenderPass(device, swap->load_pass, NULL);
     vkDestroyRenderPass(device, swap->pass, NULL);
-    vkDestroySwapchainKHR(device, swap->chain, NULL);
+    if (swap->chain)
+        vkDestroySwapchainKHR(device, swap->chain, NULL);
     *swap = (swap_resources){0};
 }
 
@@ -81,6 +97,9 @@ void nui_vk_destroy(nui_vk *vk)
         vkDeviceWaitIdle(vk->device);
         destroy_buffer(vk->device, &vk->vertices);
         destroy_swap(vk->device, &vk->swap);
+        destroy_buffer(vk->device, &vk->readback);
+        vkDestroyImage(vk->device, vk->offscreen_image, NULL);
+        vkFreeMemory(vk->device, vk->offscreen_memory, NULL);
         vkDestroyPipelineLayout(vk->device, vk->pipeline_layout, NULL);
         vkDestroyFence(vk->device, vk->submitted, NULL);
         vkDestroySemaphore(vk->device, vk->acquired, NULL);
@@ -88,9 +107,11 @@ void nui_vk_destroy(nui_vk *vk)
         vkDestroyDevice(vk->device, NULL);
     }
     if (vk->instance) {
-        vkDestroySurfaceKHR(vk->instance, vk->surface, NULL);
+        if (vk->surface)
+            vkDestroySurfaceKHR(vk->instance, vk->surface, NULL);
         vkDestroyInstance(vk->instance, NULL);
     }
+    free(vk->previous);
     free(vk);
 }
 
@@ -108,6 +129,11 @@ static VkResult queue_family(VkPhysicalDevice physical, VkSurfaceKHR surface, ui
     for (uint32_t index = 0; index < count; ++index) {
         if (!families[index].queueCount || !(families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT))
             continue;
+        if (!surface) {
+            *out = index;
+            status = VK_SUCCESS;
+            break;
+        }
         VkBool32 present = VK_FALSE;
         status = vkGetPhysicalDeviceSurfaceSupportKHR(physical, index, surface, &present);
         if (status != VK_SUCCESS || present) {
@@ -184,11 +210,18 @@ static VkResult choose_device(nui_vk *vk, VkBool32 allow_software)
                 continue;
             if (status != VK_SUCCESS)
                 break;
-            status = device_swapchain_support(devices[index], vk->surface);
-            if (status == VK_ERROR_EXTENSION_NOT_PRESENT || status == VK_ERROR_FORMAT_NOT_SUPPORTED)
-                continue;
-            if (status != VK_SUCCESS)
-                break;
+            if (vk->offscreen) {
+                VkFormatProperties format;
+                vkGetPhysicalDeviceFormatProperties(devices[index], VK_FORMAT_B8G8R8A8_SRGB, &format);
+                if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+                    continue;
+            } else {
+                status = device_swapchain_support(devices[index], vk->surface);
+                if (status == VK_ERROR_EXTENSION_NOT_PRESENT || status == VK_ERROR_FORMAT_NOT_SUPPORTED)
+                    continue;
+                if (status != VK_SUCCESS)
+                    break;
+            }
             vk->physical = devices[index];
             vk->properties = props;
             vk->family = family;
@@ -202,6 +235,23 @@ static VkResult choose_device(nui_vk *vk, VkBool32 allow_software)
     return status;
 }
 
+static VkBool32 incremental_present(VkPhysicalDevice physical)
+{
+    uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(physical, NULL, &count, NULL) != VK_SUCCESS || !count)
+        return VK_FALSE;
+    VkExtensionProperties *properties = calloc(count, sizeof(*properties));
+    if (!properties)
+        return VK_FALSE;
+    VkBool32 found = VK_FALSE;
+    if (vkEnumerateDeviceExtensionProperties(physical, NULL, &count, properties) == VK_SUCCESS)
+        for (uint32_t i = 0; i < count; ++i)
+            if (!strcmp(properties[i].extensionName, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME))
+                found = VK_TRUE;
+    free(properties);
+    return found;
+}
+
 static VkResult create_device(nui_vk *vk)
 {
     float priority = 1;
@@ -209,11 +259,13 @@ static VkResult create_device(nui_vk *vk)
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = vk->family, .queueCount = 1, .pQueuePriorities = &priority
     };
-    const char *extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const char *extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME};
+    vk->incremental_present = !vk->offscreen && incremental_present(vk->physical);
     VkDeviceCreateInfo device = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue,
-        .enabledExtensionCount = 1, .ppEnabledExtensionNames = extensions
+        .enabledExtensionCount = vk->offscreen ? 0u : 1u + vk->incremental_present,
+        .ppEnabledExtensionNames = vk->offscreen ? NULL : extensions
     };
     VkResult status = vkCreateDevice(vk->physical, &device, NULL, &vk->device);
     if (status != VK_SUCCESS)
@@ -234,9 +286,11 @@ static VkResult create_device(nui_vk *vk)
     if (status != VK_SUCCESS)
         return status;
     VkSemaphoreCreateInfo sem = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    status = vkCreateSemaphore(vk->device, &sem, NULL, &vk->acquired);
-    if (status != VK_SUCCESS)
-        return status;
+    if (!vk->offscreen) {
+        status = vkCreateSemaphore(vk->device, &sem, NULL, &vk->acquired);
+        if (status != VK_SUCCESS)
+            return status;
+    }
     VkFenceCreateInfo fence = {
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT
     };
@@ -251,26 +305,28 @@ static VkResult create_device(nui_vk *vk)
     return vkCreatePipelineLayout(vk->device, &layout, NULL, &vk->pipeline_layout);
 }
 
-VkResult nui_vk_create(const nui_vk_host *host, nui_vk **out)
+static VkResult create_renderer(const nui_vk_host *host, VkBool32 allow_software, nui_vk **out)
 {
-    if (!host || !out || !host->surface || (host->extension_count && !host->extensions))
+    if (!out || (host && (!host->surface || (host->extension_count && !host->extensions))))
         return VK_ERROR_INITIALIZATION_FAILED;
     nui_vk *vk = calloc(1, sizeof(*vk));
     if (!vk)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
+    vk->offscreen = !host;
     VkApplicationInfo app = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "NopenUI",
         .pEngineName = "NopenEngine", .apiVersion = VK_API_VERSION_1_0
     };
     VkInstanceCreateInfo inst = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
-        .enabledExtensionCount = host->extension_count, .ppEnabledExtensionNames = host->extensions
+        .enabledExtensionCount = host ? host->extension_count : 0,
+        .ppEnabledExtensionNames = host ? host->extensions : NULL
     };
     VkResult status = vkCreateInstance(&inst, NULL, &vk->instance);
-    if (status == VK_SUCCESS)
+    if (status == VK_SUCCESS && host)
         status = host->surface(host->user, vk->instance, &vk->surface);
     if (status == VK_SUCCESS)
-        status = choose_device(vk, host->allow_software);
+        status = choose_device(vk, allow_software);
     if (status == VK_SUCCESS)
         status = create_device(vk);
     if (status != VK_SUCCESS) {
@@ -279,6 +335,18 @@ VkResult nui_vk_create(const nui_vk_host *host, nui_vk **out)
     }
     *out = vk;
     return VK_SUCCESS;
+}
+
+VkResult nui_vk_create(const nui_vk_host *host, nui_vk **out)
+{
+    if (!host)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    return create_renderer(host, host->allow_software, out);
+}
+
+VkResult nui_vk_create_offscreen(VkBool32 allow_software, nui_vk **out)
+{
+    return create_renderer(NULL, allow_software, out);
 }
 
 const VkPhysicalDeviceProperties *nui_vk_device(const nui_vk *vk)
@@ -328,31 +396,40 @@ static VkResult surface_format(nui_vk *vk, VkSurfaceFormatKHR *out)
     return status;
 }
 
-static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format)
+static VkResult render_pass(nui_vk *vk, swap_resources *swap, VkFormat format, int load)
 {
     VkAttachmentDescription attachment = {
         .format = format, .samples = VK_SAMPLE_COUNT_1_BIT,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
         .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        .initialLayout = load
+            ? (vk->offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+            : VK_IMAGE_LAYOUT_UNDEFINED,
+        .finalLayout = vk->offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
     };
     VkAttachmentReference reference = {.attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
         .colorAttachmentCount = 1, .pColorAttachments = &reference
     };
-    VkSubpassDependency dependency = {
-        .srcSubpass = VK_SUBPASS_EXTERNAL, .dstSubpass = 0,
-        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+    const VkSubpassDependency dependencies[] = {
+        {.srcSubpass = VK_SUBPASS_EXTERNAL, .dstSubpass = 0,
+         .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                         (vk->offscreen ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0),
+         .srcAccessMask = vk->offscreen ? VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : 0,
+         .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+         .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT},
+        {.srcSubpass = 0, .dstSubpass = VK_SUBPASS_EXTERNAL,
+         .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+         .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+         .dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT}
     };
     VkRenderPassCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
         .pAttachments = &attachment, .subpassCount = 1, .pSubpasses = &subpass,
-        .dependencyCount = 1, .pDependencies = &dependency
+        .dependencyCount = vk->offscreen ? 2u : 1u, .pDependencies = dependencies
     };
-    return vkCreateRenderPass(vk->device, &info, NULL, &swap->pass);
+    return vkCreateRenderPass(vk->device, &info, NULL, load ? &swap->load_pass : &swap->pass);
 }
 
 static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
@@ -360,13 +437,14 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
     VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
     VkShaderModuleCreateInfo shader = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(nui_vert_spv), .pCode = nui_vert_spv
+        .codeSize = vk->shapes ? sizeof(nui_shape_vert_spv) : sizeof(nui_vert_spv),
+        .pCode = vk->shapes ? nui_shape_vert_spv : nui_vert_spv
     };
     VkResult status = vkCreateShaderModule(vk->device, &shader, NULL, &vert);
     if (status != VK_SUCCESS)
         return status;
-    shader.codeSize = sizeof(nui_frag_spv);
-    shader.pCode = nui_frag_spv;
+    shader.codeSize = vk->shapes ? sizeof(nui_shape_frag_spv) : sizeof(nui_frag_spv);
+    shader.pCode = vk->shapes ? nui_shape_frag_spv : nui_frag_spv;
     status = vkCreateShaderModule(vk->device, &shader, NULL, &frag);
     if (status != VK_SUCCESS) {
         vkDestroyShaderModule(vk->device, vert, NULL);
@@ -378,7 +456,10 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
          .module = frag, .pName = "main"}
     };
-    VkVertexInputBindingDescription binding = {.stride = sizeof(nui_vk_vertex)};
+    VkVertexInputBindingDescription binding = {
+        .stride = vk->shapes ? sizeof(nui_vk_shape_v1) : sizeof(nui_vk_vertex),
+        .inputRate = vk->shapes ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX
+    };
     VkVertexInputAttributeDescription attributes[] = {
         {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(nui_vk_vertex, position)},
         {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(nui_vk_vertex, color)},
@@ -386,10 +467,15 @@ static VkResult render_pipeline(nui_vk *vk, swap_resources *swap)
         {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(nui_vk_vertex, half_size)},
         {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(nui_vk_vertex, radius)}
     };
+    VkVertexInputAttributeDescription instance[11];
+    for (uint32_t i = 0; i < 11; ++i)
+        instance[i] = (VkVertexInputAttributeDescription){i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
+    _Static_assert(sizeof(nui_vk_shape_v1) == 11 * 16, "shape vertex ABI");
     VkPipelineVertexInputStateCreateInfo input = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
-        .vertexAttributeDescriptionCount = 5, .pVertexAttributeDescriptions = attributes
+        .vertexAttributeDescriptionCount = vk->shapes ? 11u : 5u,
+        .pVertexAttributeDescriptions = vk->shapes ? instance : attributes
     };
     VkPipelineInputAssemblyStateCreateInfo assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -524,7 +610,9 @@ static VkResult create_swap(nui_vk *vk, uint32_t width, uint32_t height)
     /* Vulkan retires oldSwapchain even when creation fails. */
     destroy_swap(vk->device, &vk->swap);
     if (status == VK_SUCCESS)
-        status = render_pass(vk, &next, format.format);
+        status = render_pass(vk, &next, format.format, 0);
+    if (status == VK_SUCCESS)
+        status = render_pass(vk, &next, format.format, 1);
     if (status == VK_SUCCESS)
         status = render_pipeline(vk, &next);
     if (status == VK_SUCCESS)
@@ -534,15 +622,16 @@ static VkResult create_swap(nui_vk *vk, uint32_t width, uint32_t height)
         return status;
     }
     vk->swap = next;
+    vk->retained = 0;
     vk->width = width;
     vk->height = height;
     vk->recreate = 0;
     return VK_SUCCESS;
 }
 
-static VkResult reserve_vertices(nui_vk *vk, VkDeviceSize bytes)
+static VkResult reserve_buffer(nui_vk *vk, vertex_buffer *target, VkDeviceSize bytes, VkBufferUsageFlags usage)
 {
-    if (vk->vertices.capacity >= bytes)
+    if (target->capacity >= bytes)
         return VK_SUCCESS;
     VkDeviceSize capacity = 65536;
     while (capacity < bytes)
@@ -550,7 +639,7 @@ static VkResult reserve_vertices(nui_vk *vk, VkDeviceSize bytes)
     vertex_buffer buffer = {.capacity = capacity};
     VkBufferCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = capacity,
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE
+        .usage = usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE
     };
     VkResult status = vkCreateBuffer(vk->device, &info, NULL, &buffer.buffer);
     if (status != VK_SUCCESS)
@@ -585,67 +674,16 @@ static VkResult reserve_vertices(nui_vk *vk, VkDeviceSize bytes)
         destroy_buffer(vk->device, &buffer);
         return status;
     }
-    destroy_buffer(vk->device, &vk->vertices);
-    vk->vertices = buffer;
+    destroy_buffer(vk->device, target);
+    *target = buffer;
     return VK_SUCCESS;
 }
 
-static VkResult record(nui_vk *vk, uint32_t image, uint32_t count)
+static VkResult upload_vertices(nui_vk *vk, const void *vertices, uint32_t count)
 {
-    VkResult status = vkResetCommandBuffer(vk->command, 0);
-    if (status != VK_SUCCESS)
-        return status;
-    VkCommandBufferBeginInfo begin = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
-    };
-    status = vkBeginCommandBuffer(vk->command, &begin);
-    if (status != VK_SUCCESS)
-        return status;
-    VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
-    VkRect2D scissor = {.extent = vk->swap.extent};
-    VkRenderPassBeginInfo pass = {
-        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = vk->swap.pass, .framebuffer = vk->swap.images[image].framebuffer,
-        .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear
-    };
-    vkCmdBeginRenderPass(vk->command, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    if (count) {
-        VkViewport viewport = {.width = (float)scissor.extent.width,
-                               .height = (float)scissor.extent.height, .maxDepth = 1};
-        VkDeviceSize offset = 0;
-        struct { float x, y; uint32_t srgb; } params = {2.0f / vk->width, 2.0f / vk->height, vk->swap.srgb};
-        vkCmdBindPipeline(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->swap.pipeline);
-        vkCmdSetViewport(vk->command, 0, 1, &viewport);
-        vkCmdSetScissor(vk->command, 0, 1, &scissor);
-        vkCmdPushConstants(vk->command, vk->pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(params), &params);
-        vkCmdBindVertexBuffers(vk->command, 0, 1, &vk->vertices.buffer, &offset);
-        vkCmdDraw(vk->command, count, 1, 0, 0);
-    }
-    vkCmdEndRenderPass(vk->command);
-    return vkEndCommandBuffer(vk->command);
-}
-
-VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_vertex *vertices, uint32_t count)
-{
-    if (!vk || (count && !vertices) || count > NUI_VERTEX_LIMIT || count % 3)
-        return VK_ERROR_INITIALIZATION_FAILED;
-    if (!width || !height)
-        return VK_NOT_READY;
-    VkResult status = vkWaitForFences(vk->device, 1, &vk->submitted, VK_TRUE, 100000000);
-    if (status == VK_TIMEOUT)
-        return VK_NOT_READY;
-    if (status != VK_SUCCESS)
-        return status;
-    if (vk->recreate || !vk->swap.chain || width != vk->width || height != vk->height) {
-        status = create_swap(vk, width, height);
-        if (status == VK_ERROR_OUT_OF_DATE_KHR)
-            return VK_NOT_READY;
-        if (status != VK_SUCCESS)
-            return status;
-    }
-    VkDeviceSize bytes = (VkDeviceSize)count * sizeof(*vertices);
+    VkDeviceSize bytes = (VkDeviceSize)count * (vk->shapes ? sizeof(nui_vk_shape_v1) : sizeof(nui_vk_vertex));
     if (bytes) {
-        status = reserve_vertices(vk, bytes);
+        VkResult status = reserve_buffer(vk, &vk->vertices, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         if (status != VK_SUCCESS)
             return status;
         memcpy(vk->vertices.mapped, vertices, (size_t)bytes);
@@ -657,6 +695,213 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
                 return status;
         }
     }
+    return VK_SUCCESS;
+}
+
+static VkRect2D unite(VkRect2D a, VkRect2D b)
+{
+    if (!a.extent.width || !a.extent.height)
+        return b;
+    if (!b.extent.width || !b.extent.height)
+        return a;
+    uint32_t x1 = (uint32_t)a.offset.x + a.extent.width, y1 = (uint32_t)a.offset.y + a.extent.height;
+    uint32_t bx1 = (uint32_t)b.offset.x + b.extent.width, by1 = (uint32_t)b.offset.y + b.extent.height;
+    if (bx1 > x1) x1 = bx1;
+    if (by1 > y1) y1 = by1;
+    if (b.offset.x < a.offset.x) a.offset.x = b.offset.x;
+    if (b.offset.y < a.offset.y) a.offset.y = b.offset.y;
+    a.extent = (VkExtent2D){x1 - (uint32_t)a.offset.x, y1 - (uint32_t)a.offset.y};
+    return a;
+}
+
+static VkRect2D full_rect(const nui_vk *vk)
+{
+    return (VkRect2D){.extent = vk->swap.extent};
+}
+
+/* Conservative pixel bounds of exactly the quad produced by shape.vert,
+ * including antialiasing, glyph spans, clips and shifted Gaussian shadow. */
+static VkRect2D bounds(const nui_vk_shape_v1 *shape, VkExtent2D extent)
+{
+    float bleed = shape->radii[0] < 0 ? 0 : shape->effect[2] > 0 ? shape->effect[2] * 3.6f + 1 : 1;
+    uint32_t xy[2][2];
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        float begin = shape->box[axis] - bleed;
+        float end = shape->box[axis] + shape->box[axis+2] + bleed + (axis ? shape->effect[2] : 0);
+        if (!isfinite(begin) || !isfinite(end) || !isfinite(shape->clip[axis]) || !isfinite(shape->clip[axis+2]))
+            return (VkRect2D){.extent = extent};
+        if (begin < shape->clip[axis]) begin = shape->clip[axis];
+        if (end > shape->clip[axis+2]) end = shape->clip[axis+2];
+        uint32_t limit = axis ? extent.height : extent.width;
+        if (end <= begin || end <= 0 || begin >= limit)
+            return (VkRect2D){0};
+        xy[axis][0] = begin <= 0 ? 0 : (uint32_t)begin;
+        xy[axis][1] = end >= limit ? limit : (uint32_t)end + (end != (float)(uint32_t)end);
+    }
+    return (VkRect2D){{(int32_t)xy[0][0], (int32_t)xy[1][0]},
+                      {xy[0][1]-xy[0][0], xy[1][1]-xy[1][0]}};
+}
+
+static VkRect2D batch_damage(const nui_vk *vk, const nui_vk_shape_v1 *shapes, uint32_t count)
+{
+    if (!vk->retained || vk->width != vk->swap.extent.width || vk->height != vk->swap.extent.height)
+        return full_rect(vk);
+    uint32_t first = 0, before = vk->previous_count, after = count;
+    while (first < before && first < after && !memcmp(&vk->previous[first], &shapes[first], sizeof(*shapes)))
+        ++first;
+    while (before > first && after > first && !memcmp(&vk->previous[before-1], &shapes[after-1], sizeof(*shapes))) {
+        --before;
+        --after;
+    }
+    VkRect2D damage = {0};
+    if (before == after) {
+        for (uint32_t i = first; i < before; ++i)
+            if (memcmp(&vk->previous[i], &shapes[i], sizeof(*shapes))) {
+                damage = unite(damage, bounds(&vk->previous[i], vk->swap.extent));
+                damage = unite(damage, bounds(&shapes[i], vk->swap.extent));
+            }
+    } else {
+        for (uint32_t i = first; i < before; ++i)
+            damage = unite(damage, bounds(&vk->previous[i], vk->swap.extent));
+        for (uint32_t i = first; i < after; ++i)
+            damage = unite(damage, bounds(&shapes[i], vk->swap.extent));
+    }
+    return damage;
+}
+
+static void remember_batch(nui_vk *vk, const nui_vk_shape_v1 *batch, uint32_t count)
+{
+    if (count > vk->previous_capacity) {
+        void *copy = realloc(vk->previous, (size_t)count * sizeof(*batch));
+        if (!copy) {
+            vk->retained = 0;
+            return;
+        }
+        vk->previous = copy;
+        vk->previous_capacity = count;
+    }
+    if (count)
+        memcpy(vk->previous, batch, (size_t)count * sizeof(*batch));
+    vk->previous_count = count;
+    vk->retained = 1;
+}
+
+static int partial_rect(const nui_vk *vk, VkRect2D rect)
+{
+    return rect.extent.width != vk->swap.extent.width || rect.extent.height != vk->swap.extent.height;
+}
+
+static VkResult record(nui_vk *vk, uint32_t image, uint32_t count, VkRect2D scissor, int load)
+{
+    VkResult status = vkResetCommandBuffer(vk->command, 0);
+    if (status != VK_SUCCESS)
+        return status;
+    VkCommandBufferBeginInfo begin = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    };
+    status = vkBeginCommandBuffer(vk->command, &begin);
+    if (status != VK_SUCCESS)
+        return status;
+    VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
+    VkRenderPassBeginInfo pass = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass = load ? vk->swap.load_pass : vk->swap.pass, .framebuffer = vk->swap.images[image].framebuffer,
+        .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear
+    };
+    vkCmdBeginRenderPass(vk->command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    if (load) {
+        VkClearAttachment background = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue = clear};
+        VkClearRect area = {.rect = scissor, .layerCount = 1};
+        vkCmdClearAttachments(vk->command, 1, &background, 1, &area);
+    }
+    if (count) {
+        VkViewport viewport = {.width = (float)vk->swap.extent.width,
+                               .height = (float)vk->swap.extent.height, .maxDepth = 1};
+        VkDeviceSize offset = 0;
+        struct { float x, y; uint32_t srgb; } params = {2.0f / vk->width, 2.0f / vk->height, vk->swap.srgb};
+        vkCmdBindPipeline(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->swap.pipeline);
+        vkCmdSetViewport(vk->command, 0, 1, &viewport);
+        vkCmdSetScissor(vk->command, 0, 1, &scissor);
+        vkCmdPushConstants(vk->command, vk->pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(params), &params);
+        vkCmdBindVertexBuffers(vk->command, 0, 1, &vk->vertices.buffer, &offset);
+        vkCmdDraw(vk->command, vk->shapes ? 6 : count, vk->shapes ? count : 1, 0, 0);
+    }
+    vkCmdEndRenderPass(vk->command);
+    if (vk->offscreen) {
+        VkBufferImageCopy region = {
+            .bufferOffset = ((VkDeviceSize)(uint32_t)scissor.offset.y * vk->width +
+                             (uint32_t)scissor.offset.x) * 4,
+            .bufferRowLength = vk->width,
+            .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
+            .imageOffset = {scissor.offset.x, scissor.offset.y, 0},
+            .imageExtent = {scissor.extent.width, scissor.extent.height, 1}
+        };
+        vkCmdCopyImageToBuffer(vk->command, vk->offscreen_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               vk->readback.buffer, 1, &region);
+        VkBufferMemoryBarrier barrier = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = vk->readback.buffer, .size = VK_WHOLE_SIZE
+        };
+        vkCmdPipelineBarrier(vk->command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 0, NULL, 1, &barrier, 0, NULL);
+    }
+    return vkEndCommandBuffer(vk->command);
+}
+
+static uint64_t nanoseconds(void)
+{
+    struct timespec now;
+    if (!timespec_get(&now, TIME_UTC))
+        return 0;
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
+
+static uint64_t elapsed(uint64_t start)
+{
+    uint64_t end = nanoseconds();
+    return end > start ? end - start : 0;
+}
+
+uint64_t nui_vk_encode_ns(const nui_vk *vk)
+{
+    return vk ? vk->encode_ns : 0;
+}
+
+static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *vertices, uint32_t count, int shapes)
+{
+    if (!vk || vk->offscreen || (count && !vertices) || count > NUI_VERTEX_LIMIT || (!shapes && count % 3))
+        return VK_ERROR_INITIALIZATION_FAILED;
+    if (!width || !height)
+        return VK_NOT_READY;
+    VkResult status = vkWaitForFences(vk->device, 1, &vk->submitted, VK_TRUE, 100000000);
+    if (status == VK_TIMEOUT)
+        return VK_NOT_READY;
+    if (status != VK_SUCCESS)
+        return status;
+    if (vk->shapes != shapes) {
+        vk->shapes = shapes;
+        vk->recreate = 1;
+    }
+    if (vk->recreate || !vk->swap.chain || width != vk->width || height != vk->height) {
+        status = create_swap(vk, width, height);
+        if (status == VK_ERROR_OUT_OF_DATE_KHR)
+            return VK_NOT_READY;
+        if (status != VK_SUCCESS)
+            return status;
+    }
+    VkRect2D damage = shapes ? batch_damage(vk, vertices, count) : full_rect(vk);
+    if (!damage.extent.width || !damage.extent.height) {
+        remember_batch(vk, vertices, count);
+        vk->encode_ns = 0;
+        return VK_SUCCESS;
+    }
+    uint64_t started = nanoseconds();
+    status = upload_vertices(vk, vertices, count);
+    vk->encode_ns = elapsed(started);
+    if (status != VK_SUCCESS)
+        return status;
     uint32_t image;
     status = vkAcquireNextImageKHR(vk->device, vk->swap.chain, 100000000, vk->acquired, VK_NULL_HANDLE, &image);
     if (status == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -668,7 +913,17 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
     if (status != VK_SUCCESS && status != VK_SUBOPTIMAL_KHR)
         return status;
     int suboptimal = status == VK_SUBOPTIMAL_KHR;
-    status = record(vk, image, count);
+    swap_image *target = &vk->swap.images[image];
+    uint64_t frame = vk->swap.frame + 1;
+    VkRect2D repaint = full_rect(vk);
+    if (shapes && target->frame && frame - target->frame <= DAMAGE_HISTORY) {
+        repaint = damage;
+        for (uint64_t i = target->frame + 1; i < frame; ++i)
+            repaint = unite(repaint, vk->swap.history[i % DAMAGE_HISTORY]);
+    }
+    started = nanoseconds();
+    status = record(vk, image, count, repaint, partial_rect(vk, repaint));
+    vk->encode_ns += elapsed(started);
     if (status != VK_SUCCESS)
         return status;
     status = vkResetFences(vk->device, 1, &vk->submitted);
@@ -685,9 +940,19 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
     status = vkQueueSubmit(vk->queue, 1, &submit, vk->submitted);
     if (status != VK_SUCCESS)
         return status;
+    vk->swap.frame = target->frame = frame;
+    vk->swap.history[frame % DAMAGE_HISTORY] = damage;
+    if (shapes)
+        remember_batch(vk, vertices, count);
+    /* Report visual changes since the previous present, not older buffer repair. */
+    VkRectLayerKHR area = {.offset = damage.offset, .extent = damage.extent};
+    VkPresentRegionKHR region = {.rectangleCount = 1, .pRectangles = &area};
+    VkPresentRegionsKHR regions = {.sType = VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR,
+                                   .swapchainCount = 1, .pRegions = &region};
     /* A render-complete semaphore is reused only after its image is acquired again. */
     VkPresentInfoKHR present = {
-        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &rendered,
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = vk->incremental_present ? &regions : NULL,
+        .waitSemaphoreCount = 1, .pWaitSemaphores = &rendered,
         .swapchainCount = 1, .pSwapchains = &vk->swap.chain, .pImageIndices = &image
     };
     status = vkQueuePresentKHR(vk->queue, &present);
@@ -697,4 +962,157 @@ VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_v
         return VK_NOT_READY;
     }
     return status;
+}
+
+VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_vertex *vertices, uint32_t count)
+{
+    return draw(vk, width, height, vertices, count, 0);
+}
+
+VkResult nui_vk_draw_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_shape_v1 *shapes, uint32_t count)
+{
+    return draw(vk, width, height, shapes, count, 1);
+}
+
+static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)
+{
+    destroy_swap(vk->device, &vk->swap);
+    vkDestroyImage(vk->device, vk->offscreen_image, NULL);
+    vkFreeMemory(vk->device, vk->offscreen_memory, NULL);
+    vk->offscreen_image = VK_NULL_HANDLE;
+    vk->offscreen_memory = VK_NULL_HANDLE;
+    vk->width = vk->height = 0;
+    vk->retained = 0;
+
+    VkFormat format = VK_FORMAT_B8G8R8A8_SRGB;
+    VkImageCreateInfo image = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = format,
+        .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+    };
+    VkResult status = vkCreateImage(vk->device, &image, NULL, &vk->offscreen_image);
+    if (status != VK_SUCCESS)
+        return status;
+    VkMemoryRequirements requirements;
+    VkPhysicalDeviceMemoryProperties memory;
+    vkGetImageMemoryRequirements(vk->device, vk->offscreen_image, &requirements);
+    vkGetPhysicalDeviceMemoryProperties(vk->physical, &memory);
+    uint32_t type = UINT32_MAX;
+    for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+        if (requirements.memoryTypeBits & (1u << i)) {
+            type = i;
+            if (memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                break;
+        }
+    if (type == UINT32_MAX)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkMemoryAllocateInfo allocation = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = requirements.size, .memoryTypeIndex = type
+    };
+    status = vkAllocateMemory(vk->device, &allocation, NULL, &vk->offscreen_memory);
+    if (status == VK_SUCCESS)
+        status = vkBindImageMemory(vk->device, vk->offscreen_image, vk->offscreen_memory, 0);
+    if (status == VK_SUCCESS)
+        status = render_pass(vk, &vk->swap, format, 0);
+    if (status == VK_SUCCESS)
+        status = render_pass(vk, &vk->swap, format, 1);
+    if (status == VK_SUCCESS)
+        status = render_pipeline(vk, &vk->swap);
+    if (status != VK_SUCCESS)
+        return status;
+    vk->swap.images = calloc(1, sizeof(*vk->swap.images));
+    if (!vk->swap.images)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    vk->swap.count = 1;
+    swap_image *target = vk->swap.images;
+    VkImageViewCreateInfo view = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = vk->offscreen_image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
+        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1}
+    };
+    status = vkCreateImageView(vk->device, &view, NULL, &target->view);
+    if (status != VK_SUCCESS)
+        return status;
+    VkFramebufferCreateInfo framebuffer = {
+        .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = vk->swap.pass,
+        .attachmentCount = 1, .pAttachments = &target->view, .layers = 1, .width = width, .height = height
+    };
+    status = vkCreateFramebuffer(vk->device, &framebuffer, NULL, &target->framebuffer);
+    if (status == VK_SUCCESS)
+        status = reserve_buffer(vk, &vk->readback, (VkDeviceSize)width * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    if (status == VK_SUCCESS) {
+        vk->swap.extent = (VkExtent2D){width, height};
+        vk->swap.srgb = 1;
+        vk->width = width;
+        vk->height = height;
+    }
+    return status;
+}
+
+static VkResult readback(nui_vk *vk, uint32_t width, uint32_t height,
+                         const void *vertices, uint32_t count, const void **pixels, int shapes,
+                         int force_full, nui_vk_damage_v1 *result)
+{
+    if (!vk || !vk->offscreen || !pixels || (count && !vertices) || count > NUI_VERTEX_LIMIT || (!shapes && count % 3) ||
+        !width || !height || width > 4096 || height > 4096 || width > vk->properties.limits.maxImageDimension2D ||
+        height > vk->properties.limits.maxImageDimension2D)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult status;
+    if (width != vk->width || height != vk->height || vk->shapes != shapes) {
+        vk->shapes = shapes;
+        status = create_offscreen(vk, width, height);
+        if (status != VK_SUCCESS)
+            return status;
+    }
+    VkRect2D rect = shapes && !force_full ? batch_damage(vk, vertices, count) : full_rect(vk);
+    if (!rect.extent.width || !rect.extent.height) {
+        remember_batch(vk, vertices, count);
+        *pixels = vk->readback.mapped;
+        if (result) *result = (nui_vk_damage_v1){0};
+        return VK_SUCCESS;
+    }
+    int load = partial_rect(vk, rect);
+    status = upload_vertices(vk, vertices, count);
+    if (status == VK_SUCCESS)
+        status = record(vk, 0, count, rect, load);
+    if (status == VK_SUCCESS)
+        status = vkResetFences(vk->device, 1, &vk->submitted);
+    VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                           .commandBufferCount = 1, .pCommandBuffers = &vk->command};
+    if (status == VK_SUCCESS)
+        status = vkQueueSubmit(vk->queue, 1, &submit, vk->submitted);
+    if (status == VK_SUCCESS)
+        status = vkWaitForFences(vk->device, 1, &vk->submitted, VK_TRUE, UINT64_MAX);
+    if (status == VK_SUCCESS && !vk->readback.coherent) {
+        VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                     .memory = vk->readback.memory, .size = VK_WHOLE_SIZE};
+        status = vkInvalidateMappedMemoryRanges(vk->device, 1, &range);
+    }
+    if (status == VK_SUCCESS) {
+        if (shapes)
+            remember_batch(vk, vertices, count);
+        if (result)
+            *result = (nui_vk_damage_v1){rect, (VkBool32)load};
+        *pixels = vk->readback.mapped;
+    }
+    return status;
+}
+
+VkResult nui_vk_readback(nui_vk *vk, uint32_t width, uint32_t height,
+                        const nui_vk_vertex *vertices, uint32_t count, const void **pixels)
+{
+    return readback(vk, width, height, vertices, count, pixels, 0, 1, NULL);
+}
+
+VkResult nui_vk_read_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height,
+                              const nui_vk_shape_v1 *shapes, uint32_t count, const void **pixels)
+{
+    return readback(vk, width, height, shapes, count, pixels, 1, 1, NULL);
+}
+
+VkResult nui_vk_read_shapes_damage_v1(nui_vk *vk, uint32_t width, uint32_t height,
+    const nui_vk_shape_v1 *shapes, uint32_t count, VkBool32 force_full,
+    const void **pixels, nui_vk_damage_v1 *damage)
+{
+    return readback(vk, width, height, shapes, count, pixels, 1, force_full, damage);
 }

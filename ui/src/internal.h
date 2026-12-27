@@ -1,7 +1,7 @@
 #ifndef NOPENUI_INTERNAL_H
 #define NOPENUI_INTERNAL_H
 
-#include "nopenui/ui.h"
+#include "nopenui/modern.h"
 
 #define NUI_SLOTS 1024u
 #define NUI_DEPTH 32u
@@ -11,15 +11,30 @@
 #define NUI_DIMENSION_LIMIT 32768.0f
 
 typedef struct {
+    float current, start, target;
+    uint64_t epoch;
+    uint32_t duration;
+} nui_motion;
+
+typedef struct {
     nui_handle id;
     nui_kind kind;
     uint32_t parent, first, last, next, prev;
     nui_layout_options layout;
     nui_style style;
     char *text;
-    uint32_t bytes, caret;
+    uint32_t bytes, caret, anchor;
+    uint32_t label_bytes;
+    char label[NUI_ACCESS_LABEL_LIMIT + 1u];
     nui_size desired;
-    nui_rect bounds, clip;
+    nui_rect bounds, clip, parent_clip, position;
+    uint32_t positioned;
+    nui_appearance modern;
+    uint32_t placeholder_bytes, initialized, child_count;
+    char placeholder[NUI_PLACEHOLDER_LIMIT + 1u];
+    float value, scroll_limit, scroll_target, overshoot;
+    uint64_t scroll_epoch;
+    nui_motion hover, pressed, focus, enabled, motion, scroll;
 } nui_node;
 
 struct nui_context {
@@ -35,10 +50,24 @@ struct nui_context {
     uint32_t event_read, event_count;
     char preedit[NUI_TEXT_LIMIT + 1u];
     uint32_t preedit_bytes;
+    uint32_t active_clock, drag_scroll, drag_started;
+    float drag_y, drag_velocity;
+    uint64_t now, caret_epoch, drag_epoch;
+    float caret_alpha;
+    nui_motion theme_motion;
+    nui_tokens tokens;
+    uint32_t custom_tokens;
 };
 
 uint32_t nui_slot(const nui_context *ui, nui_handle handle);
 int nui_interactive(const nui_node *node);
+int nui_container(nui_kind kind);
+int nui_textual(nui_kind kind);
+float nui_scrollbar(const nui_context *, const nui_node *);
+uint32_t nui_scroll_target(const nui_context *, uint32_t, float, float);
+void nui_scroll_impulse(nui_context *, uint32_t, float);
+nui_status nui_check_value(const nui_context *, nui_handle, float);
+nui_status nui_change_value(nui_context *, uint32_t, float);
 void nui_invalidate(nui_context *ui, uint32_t layout);
 nui_rect nui_intersect(nui_rect first, nui_rect second);
 nui_style nui_resolve_style(const nui_context *ui, uint32_t index, uint32_t states);

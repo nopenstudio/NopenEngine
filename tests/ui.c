@@ -149,6 +149,42 @@ static void input_test(void)
     puts("PASS headless pointer capture, keyboard, focus, backpressure, UTF-8 and IME preedit");
 }
 
+static void selection_test(void)
+{
+    nui_context *ui;
+    CHECK(nui_create(NUI_ABI_VERSION, &ui) == NUI_OK);
+    nui_handle entry = add(ui, 0, NUI_TEXTBOX, (nui_layout_options){0});
+    CHECK(nui_resize(ui, 320, 150, 1.25f) == NUI_OK);
+    CHECK(nui_set_text(ui, entry, "İğdır", sizeof("İğdır") - 1) == NUI_OK);
+    CHECK(nui_set_access_label(ui, entry, "Not başlığı", sizeof("Not başlığı") - 1) == NUI_OK);
+    char label[NUI_ACCESS_LABEL_LIMIT + 1];
+    uint32_t length;
+    CHECK(nui_get_access_label(ui, entry, label, sizeof(label), &length) == NUI_OK);
+    CHECK(length == strlen("Not başlığı") && !strcmp(label, "Not başlığı"));
+    input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_TAB});
+    expect(ui, NUI_FOCUS_IN, entry);
+    input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_HOME});
+    input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_RIGHT, .modifiers = NUI_MOD_SHIFT});
+    uint32_t start, end;
+    CHECK(nui_get_selection(ui, entry, &start, &end) == NUI_OK && start == 0 && end == 2);
+    input(ui, (nui_input){.action = NUI_TEXT_PREEDIT, .text = "ş", .text_bytes = sizeof("ş") - 1});
+    verify_text(ui, entry, "İğdır");
+    input(ui, (nui_input){.action = NUI_TEXT_COMMIT, .text = "ş", .text_bytes = sizeof("ş") - 1});
+    expect(ui, NUI_CHANGED, entry);
+    verify_text(ui, entry, "şğdır");
+    input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_SELECT_ALL});
+    input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_BACKSPACE});
+    expect(ui, NUI_CHANGED, entry);
+    verify_text(ui, entry, "");
+    CHECK(nui_get_selection(ui, entry, &start, &end) == NUI_OK && start == 0 && end == 0);
+    CHECK(nui_viewport(NUI_VIEW_AUTO, 400) == NUI_VIEW_PHONE);
+    CHECK(nui_viewport(NUI_VIEW_AUTO, 820) == NUI_VIEW_TABLET);
+    CHECK(nui_viewport(NUI_VIEW_AUTO, 1024) == NUI_VIEW_PC);
+    CHECK(nui_viewport(NUI_VIEW_PC, 320) == NUI_VIEW_PC);
+    nui_destroy(ui);
+    puts("PASS UTF-8 selection, IME replacement, accessible label and viewport policy");
+}
+
 static void handle_test(void)
 {
     nui_context *ui = NULL, *other;
@@ -187,6 +223,7 @@ int main(void)
     CHECK(nui_abi_version() == NUI_ABI_VERSION);
     layout_test();
     input_test();
+    selection_test();
     handle_test();
     return 0;
 }

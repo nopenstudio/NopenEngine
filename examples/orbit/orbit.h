@@ -1,0 +1,86 @@
+#ifndef NOPENIUM_ORBIT_H
+#define NOPENIUM_ORBIT_H
+#include "model.h"
+#include "canvas.h"
+#include "nopenos/nopenium.h"
+#include "nopenos/orbit.h"
+#include <stddef.h>
+
+#define ORBIT_W 512u
+#define ORBIT_H 320u
+#define ORBIT_NOTES 24u
+#define ORBIT_NOTE_BYTES 160u
+enum { ORBIT_NOTE_APPEND=128, ORBIT_NOTE_SNAPSHOT, ORBIT_APP_LAUNCH };
+typedef struct { unsigned done; char text[ORBIT_NOTE_BYTES+1]; } orbit_note;
+typedef struct {
+    pid_t pid;
+    int socket, group, cpu;
+    enum orbit_life life;
+    const uint32_t *pixels;
+    uint32_t events;
+    char text[32];
+    uint64_t deadline, ticks, rss, stats_at;
+    unsigned cpu_percent;
+} orbit_process;
+typedef struct {
+    orbit_model model;
+    orbit_process jobs[ORBIT_APPS];
+    preview_canvas canvas;
+    nui_vk *vk;
+    uint32_t *image, *previous_pixels, width,height,id,serial,pending;
+    struct npi_damage damage, compose_area;
+    enum orbit_mode painted_mode;
+    int painted, cursor_x, cursor_y;
+    nui_vk_damage_v1 gpu_damage;
+    int damage_supported, has_previous, force_full, reference_full;
+    int menu, task_services, task_expanded, demo;
+    unsigned note_count, note_scroll, note_sequence, note_pending, search_bytes;
+    orbit_note notes[ORBIT_NOTES];
+    const char *notes_file;
+    char note_input[ORBIT_NOTE_BYTES+1], search[96];
+    unsigned history_count, history_index, critical, root_online;
+    char history[6][96];
+    int socket,cgroup,run,drag,part,divider,input_part,super_from_content,ready_scene;
+    float mx,my,down_x,down_y;
+    unsigned select_core;
+    uint64_t due,frames,telemetry_due;
+    magma_orbit_sampler sampler;
+    magma_orbit_telemetry telemetry;
+    const char *app_path;
+    char command[96],response[136];
+    unsigned command_bytes;
+} orbit_host;
+extern const char *const orbit_app_names[ORBIT_APPS];
+extern const nui_tokens orbit_palette;
+
+nui_handle orbit_item(nui_context *,nui_handle, nui_kind,nui_rect,const char *,uint32_t,uint32_t);
+nui_handle orbit_base(nui_context **);
+int orbit_canvas(orbit_host *);
+float orbit_dock_width(const orbit_host *);
+nui_rect orbit_home_list(const orbit_host *);
+float orbit_task_top(const orbit_host *);
+void orbit_cursor_paint(orbit_host *);
+int orbit_handle(orbit_host *, const struct npi_message *);
+int orbit_worker(int socket,int type,const char *app_path);
+int orbit_start(orbit_host *,int id);
+void orbit_reap(orbit_host *);
+int orbit_hold(orbit_host *,int id,int freeze);
+int orbit_stop(orbit_host *,int id);
+void orbit_command(orbit_host *);
+uint64_t orbit_time(void);
+int orbit_step(orbit_host *,uint64_t,int *);
+int orbit_verify(orbit_host *,const char *);
+int orbit_send_job(orbit_host *,int,const struct npi_message *);
+void orbit_notes_load(orbit_host *);
+void orbit_notes_sync(orbit_host *);
+void orbit_note_fragment(orbit_host *,const struct npi_message *);
+void orbit_note_toggle(orbit_host *,unsigned);
+int orbit_search_matches(const orbit_host *,const char *);
+int orbit_task_row(const orbit_host *,unsigned);
+int orbit_proc_read(pid_t,uint64_t *,uint64_t *);
+void orbit_process_sample(orbit_host *,uint64_t);
+int orbit_receive_job(orbit_host *,int index);
+void orbit_pointer(orbit_host *,float x,float y,uint32_t action);
+void orbit_key(orbit_host *,uint32_t key,uint32_t mods);
+void orbit_destroy(orbit_host *);
+#endif

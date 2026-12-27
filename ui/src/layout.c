@@ -74,6 +74,8 @@ static void track_sizes(const nui_context *ui, const nui_node *node, float *rows
 {
     for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
         const nui_node *item = &ui->nodes[child];
+        if (item->modern.flags & NUI_HIDDEN)
+            continue;
         rows[item->layout.row] = fmaxf(rows[item->layout.row], item->desired.height);
         columns[item->layout.column] = fmaxf(columns[item->layout.column], item->desired.width);
     }
@@ -87,36 +89,63 @@ static float track_sum(const float *tracks, uint32_t count)
     return total;
 }
 
+static int stack_kind(nui_kind kind)
+{
+    return kind == NUI_STACK || kind == NUI_FLEX || kind == NUI_CARD ||
+           kind == NUI_SPLIT || kind == NUI_TABS || kind == NUI_SCROLLVIEW;
+}
+
+static int horizontal_stack(const nui_node *node)
+{
+    return node->kind == NUI_TABS || (node->kind != NUI_SCROLLVIEW && node->layout.direction == NUI_HORIZONTAL);
+}
+
 static void measure(nui_context *ui, uint32_t index, nui_size available)
 {
     nui_node *node = &ui->nodes[index];
     const nui_layout_options *layout = &node->layout;
+    if (node->modern.flags & NUI_HIDDEN) {
+        node->desired = (nui_size){0};
+        return;
+    }
     float width = layout->width > 0 ? fminf(available.width, layout->width) : available.width;
     float height = layout->height > 0 ? fminf(available.height, layout->height) : available.height;
     float padding = layout->padding;
     nui_size inner = {fmaxf(0, width - 2 * padding), fmaxf(0, height - 2 * padding)};
     nui_size wanted = {0};
-    if (node->kind >= NUI_TEXT) {
-        float font = nui_resolve_style(ui, index, 0).font_size;
+    if (nui_textual(node->kind)) {
+        const float roles[] = {16, 34, 22, 13};
+        float font = node->modern.version ? roles[node->modern.typography] : nui_resolve_style(ui, index, 0).font_size;
+        if (node->style.mask & NUI_STYLE_FONT_SIZE)
+            font = node->style.font_size;
         float text_padding = nui_interactive(node) ? 24 : 0;
         wanted.width = text_width(ui, node, font) + text_padding;
         wanted.height = font * 1.4f + text_padding / 2;
         if (node->kind == NUI_TEXTBOX)
             wanted.width = fmaxf(120, wanted.width);
     }
+    if (node->kind == NUI_SWITCH || node->kind == NUI_SLIDER || node->kind == NUI_PROGRESS)
+        wanted = (nui_size){node->kind == NUI_SWITCH ? 50 : 140, node->kind == NUI_PROGRESS ? 10 : 30};
+    uint32_t previous = 0;
     for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
-        measure(ui, child, inner);
+        if (ui->nodes[child].modern.flags & NUI_HIDDEN)
+            continue;
+        nui_size limit = inner;
+        if (node->kind == NUI_SCROLLVIEW)
+            limit.height = NUI_DIMENSION_LIMIT;
+        measure(ui, child, limit);
         nui_size size = ui->nodes[child].desired;
-        if (node->kind == NUI_STACK && layout->direction == NUI_HORIZONTAL) {
-            wanted.width += size.width + (child == node->first ? 0 : layout->gap);
+        if (stack_kind(node->kind) && horizontal_stack(node)) {
+            wanted.width += size.width + (previous ? layout->gap : 0);
             wanted.height = fmaxf(wanted.height, size.height);
-        } else if (node->kind == NUI_STACK) {
+        } else if (stack_kind(node->kind)) {
             wanted.width = fmaxf(wanted.width, size.width);
-            wanted.height += size.height + (child == node->first ? 0 : layout->gap);
+            wanted.height += size.height + (previous ? layout->gap : 0);
         } else if (node->kind == NUI_PANEL) {
             wanted.width = fmaxf(wanted.width, size.width);
             wanted.height = fmaxf(wanted.height, size.height);
         }
+        previous = child;
     }
     if (node->kind == NUI_GRID) {
         float rows[NUI_TRACKS] = {0}, columns[NUI_TRACKS] = {0};
@@ -124,6 +153,8 @@ static void measure(nui_context *ui, uint32_t index, nui_size available)
         wanted = (nui_size){track_sum(columns, layout->columns) + (layout->columns - 1) * layout->gap,
                             track_sum(rows, layout->rows) + (layout->rows - 1) * layout->gap};
     }
+    if (node->kind == NUI_SCROLLVIEW && layout->grow && !layout->height)
+        wanted.height = fminf(wanted.height, 72);
     node->desired.width = layout->width > 0 ? width : fminf(width, wanted.width + 2 * padding);
     node->desired.height = layout->height > 0 ? height : fminf(height, wanted.height + 2 * padding);
 }
@@ -139,7 +170,21 @@ static void arrange(nui_context *ui, uint32_t index, nui_rect bounds, nui_rect c
 static void arrange_child(nui_context *ui, uint32_t child, nui_rect bounds, nui_rect clip,
                           int fit_width, int fit_height)
 {
-    const nui_layout_options *options = &ui->nodes[child].layout;
+    const nui_node *item = &ui->nodes[child];
+    const nui_layout_options *options = &item->layout;
+    uint32_t alignment = item->modern.align;
+    if (alignment != NUI_ALIGN_STRETCH) {
+        if (fit_width) {
+            float size = fminf(bounds.width, item->desired.width);
+            bounds.x += (bounds.width - size) * (alignment == NUI_ALIGN_END ? 1 : alignment == NUI_ALIGN_CENTER ? .5f : 0);
+            bounds.width = size;
+        }
+        if (fit_height) {
+            float size = fminf(bounds.height, item->desired.height);
+            bounds.y += (bounds.height - size) * (alignment == NUI_ALIGN_END ? 1 : alignment == NUI_ALIGN_CENTER ? .5f : 0);
+            bounds.height = size;
+        }
+    }
     if (fit_width && options->width > 0)
         bounds.width = fminf(bounds.width, options->width);
     if (fit_height && options->height > 0)
@@ -147,29 +192,54 @@ static void arrange_child(nui_context *ui, uint32_t child, nui_rect bounds, nui_
     arrange(ui, child, bounds, clip);
 }
 
-static void arrange_stack(nui_context *ui, const nui_node *node, nui_rect inner, nui_rect clip)
+static void arrange_stack(nui_context *ui, nui_node *node, nui_rect inner, nui_rect clip)
 {
-    int horizontal = node->layout.direction == NUI_HORIZONTAL;
+    int horizontal = horizontal_stack(node);
     float axis = horizontal ? inner.width : inner.height;
-    float total = 0, growth = 0;
+    float total = 0, growth = 0, shrink_weight = 0;
     uint32_t count = 0;
+    for (uint32_t child = node->first; child; child = ui->nodes[child].next)
+        count += !(ui->nodes[child].modern.flags & NUI_HIDDEN);
+    if (!count) {
+        node->scroll_limit = 0;
+        return;
+    }
+    float gap = count > 1 ? fminf(node->layout.gap, axis / (count - 1)) : 0;
+    float room = fmaxf(0, axis - gap * (count - 1));
     for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
         const nui_node *item = &ui->nodes[child];
-        total += horizontal ? item->desired.width : item->desired.height;
+        if (item->modern.flags & NUI_HIDDEN)
+            continue;
+        float desired = horizontal ? item->desired.width : item->desired.height;
+        total += desired;
         growth += item->layout.grow;
-        ++count;
+        shrink_weight += desired * (item->modern.version ? item->modern.shrink : 1);
     }
-    if (!count)
-        return;
-    float gap = count > 1 ? fminf(node->layout.gap, axis / (count - 1)) : 0;
-    float room = axis - gap * (count - 1);
-    float shrink = total > room ? room / total : 1;
+    float deficit = fmaxf(0, total - room);
     float extra = growth > 0 ? fmaxf(0, room - total) / growth : 0;
     float cursor = 0;
+    if (node->kind == NUI_SCROLLVIEW) {
+        node->scroll_limit = deficit;
+        node->scroll_target = fminf(node->scroll_target, deficit);
+        cursor = -fminf(deficit + 20, fmaxf(-20, node->scroll.current));
+        if (!deficit)
+            cursor = 0;
+    }
     for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
         const nui_node *item = &ui->nodes[child];
+        if (item->modern.flags & NUI_HIDDEN)
+            continue;
         float desired = horizontal ? item->desired.width : item->desired.height;
-        float length = fminf(fmaxf(0, axis - cursor), desired * shrink + item->layout.grow * extra);
+        float weight = desired * (item->modern.version ? item->modern.shrink : 1);
+        float length = desired;
+        if (node->kind == NUI_TABS)
+            length = room / count;
+        else if (node->kind == NUI_SPLIT && count > 1)
+            length = child == node->first ? fminf(desired, room * .65f) : fmaxf(0, axis - cursor);
+        else if (node->kind != NUI_SCROLLVIEW)
+            length = fmaxf(0, desired - (shrink_weight ? deficit * weight / shrink_weight : 0) + item->layout.grow * extra);
+        if (node->kind != NUI_SCROLLVIEW)
+            length = fminf(fmaxf(0, axis - cursor), length);
         nui_rect box = inner;
         if (horizontal) {
             box.x += cursor;
@@ -218,16 +288,25 @@ static void arrange(nui_context *ui, uint32_t index, nui_rect bounds, nui_rect c
 {
     nui_node *node = &ui->nodes[index];
     node->bounds = bounds;
+    node->parent_clip = clip;
     node->clip = nui_intersect(bounds, clip);
     nui_rect inner = inset(bounds, node->layout.padding);
     clip = nui_intersect(inner, node->clip);
-    if (node->kind == NUI_STACK)
+    if (stack_kind(node->kind))
         arrange_stack(ui, node, inner, clip);
     else if (node->kind == NUI_GRID)
         arrange_grid(ui, node, inner, clip);
     else
-        for (uint32_t child = node->first; child; child = ui->nodes[child].next)
-            arrange_child(ui, child, inner, clip, 1, 1);
+        for (uint32_t child = node->first; child; child = ui->nodes[child].next) {
+            if (ui->nodes[child].positioned && node->kind==NUI_PANEL) {
+                nui_rect placed=ui->nodes[child].position;
+                placed.x+=inner.x;
+                placed.y+=inner.y;
+                arrange(ui,child,placed,clip);
+            } else {
+                arrange_child(ui, child, inner, clip, 1, 1);
+            }
+        }
 }
 
 void nui_update_layout(nui_context *ui)
@@ -242,10 +321,11 @@ void nui_update_layout(nui_context *ui)
     ui->layout_dirty = 0;
 }
 
-static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit, void *user)
+static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit,
+                  nui_paint_visitor_v2 visit_v2, nui_paint_visitor_v3 visit_v3, void *user)
 {
     const nui_node *node = &ui->nodes[index];
-    if (node->clip.width <= 0 || node->clip.height <= 0)
+    if ((node->modern.flags & NUI_HIDDEN) || node->clip.width <= 0 || node->clip.height <= 0)
         return;
     uint32_t focused = index == ui->focus;
     nui_paint_item item = {
@@ -256,9 +336,43 @@ static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit
         .preedit_bytes = focused ? ui->preedit_bytes : 0,
         .focused = focused
     };
-    visit(user, &item);
+    if (visit_v2 || visit_v3) {
+        uint32_t start = node->anchor < node->caret ? node->anchor : node->caret;
+        uint32_t end = node->anchor > node->caret ? node->anchor : node->caret;
+        nui_paint_item_v2 extended = {item, start, end};
+        if (!visit_v3) {
+            visit_v2(user, &extended);
+        } else {
+            nui_paint_item_v3 modern = {
+                .base = extended, .handle = node->id, .appearance = node->modern, .explicit_style = node->style,
+                .parent_clip = node->parent_clip, .placeholder = node->placeholder,
+                .placeholder_bytes = node->placeholder_bytes, .child_count = node->child_count,
+                .selected = node->kind == NUI_TABS ? (uint32_t)node->value : 0,
+                .hover = node->initialized ? node->hover.current : (float)(ui->hover == index),
+                .pressed = node->initialized ? node->pressed.current : (float)(ui->capture == index),
+                .focus = node->initialized ? node->focus.current : (float)focused,
+                .enabled = node->initialized ? node->enabled.current : (float)!(node->modern.flags & NUI_DISABLED),
+                .value = node->initialized ? node->motion.current : node->value,
+                .scroll = node->scroll.current, .scroll_limit = node->scroll_limit,
+                .scrollbar = nui_scrollbar(ui, node), .caret = ui->active_clock ? ui->caret_alpha : 1
+            };
+            for (uint32_t ancestor = node->parent; ancestor && modern.rounded_count < 2;
+                 ancestor = ui->nodes[ancestor].parent) {
+                const nui_node *parent = &ui->nodes[ancestor];
+                if ((parent->modern.flags & NUI_ROUND_CLIP) || parent->kind == NUI_SCROLLVIEW) {
+                    nui_rounded_clip *rounded = &modern.rounded[modern.rounded_count++];
+                    rounded->bounds = parent->bounds;
+                    for (unsigned c = 0; c < 4; ++c)
+                        rounded->corner[c] = parent->modern.version ? parent->modern.corner[c] : 10;
+                }
+            }
+            visit_v3(user, &modern);
+        }
+    } else {
+        visit(user, &item);
+    }
     for (uint32_t child = node->first; child; child = ui->nodes[child].next)
-        paint(ui, child, visit, user);
+        paint(ui, child, visit, visit_v2, visit_v3, user);
 }
 
 nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user)
@@ -267,6 +381,26 @@ nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user)
         return NUI_INVALID;
     nui_update_layout(ui);
     if (ui->root)
-        paint(ui, ui->root, visit, user);
+        paint(ui, ui->root, visit, NULL, NULL, user);
+    return NUI_OK;
+}
+
+nui_status nui_visit_v2(nui_context *ui, nui_paint_visitor_v2 visit, void *user)
+{
+    if (!ui || !visit)
+        return NUI_INVALID;
+    nui_update_layout(ui);
+    if (ui->root)
+        paint(ui, ui->root, NULL, visit, NULL, user);
+    return NUI_OK;
+}
+
+nui_status nui_visit_v3(nui_context *ui, nui_paint_visitor_v3 visit, void *user)
+{
+    if (!ui || !visit)
+        return NUI_INVALID;
+    nui_update_layout(ui);
+    if (ui->root)
+        paint(ui, ui->root, NULL, NULL, visit, user);
     return NUI_OK;
 }

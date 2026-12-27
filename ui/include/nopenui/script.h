@@ -16,6 +16,18 @@ typedef struct {
     uint32_t permissions;
 } nui_script_binding;
 
+#define NUI_SCRIPT_BINDING_V2 2u
+typedef struct {
+    uint32_t version;
+    nui_script_binding base;
+    nui_handle read_value, write_value;
+} nui_script_binding_v2;
+
+/* The modern verbs expose the source kind and numerical properties of
+ * explicitly granted controls in thousandths. */
+nui_status nui_script_open_v2(nui_context *, const nui_script_binding_v2 *, const char *app_path,
+                             nui_script **out, char *diagnostic, uint32_t capacity);
+
 /* Bind a verified ABI 1.1 package to one event on one control. The UI
  * context outlives the binding. File paths are supplied by the trusted host. */
 nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, const char *app_path,

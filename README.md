@@ -25,3 +25,15 @@ make run NOPEN_SCRIPT=../NopenScript
 
 - [Nopenium ve Runtime entegrasyon sözleşmesi](docs/integration.md)
 - [Test sonuçları ve açık kabul maddeleri](docs/verification.md)
+
+## Yerel Nopenium hedefi
+
+NopenOS konuk imajı, ayrı `native` hedefini kullanır.
+[Yerel istemci, derleme ve testler](docs/native-nopenium.md) ·
+[Lisans durumu](LICENSE.md) · [Üçüncü taraf lisans kaydı](docs/third-party.md)
+
+## Nopenium Ayarlar & Notlar Vitrin
+
+Modern tasarım token’ları, Vulkan SDF katmanı, C11 animasyon saati ve gerçek
+NopenScript bağları `make showcase` ile derlenir.
+[NE-UI-003 sözleşmesi, çalıştırma ve doğrulama](docs/modern-v1.md).
