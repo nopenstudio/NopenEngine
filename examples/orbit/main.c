@@ -489,8 +489,17 @@ static int dock_pointer(orbit_host *a,float x,float y)
     if (y<a->height-65 || y>a->height-21)
         return 0;
     float width=orbit_dock_width(a), offset=x-(a->width-width)*.5f;
-    if (offset<0 || offset>=width)
+    if (offset<0 || offset>=width) {
+        if (a->model.mode == ORBIT_COCKPIT) {
+            nui_rect launcher = orbit_home_launcher(a);
+            if (x >= launcher.x && x < launcher.x + launcher.width &&
+                y >= launcher.y && y < launcher.y + launcher.height) {
+                show_apps(a);
+                return 1;
+            }
+        }
         return 0;
+    }
     int section=(int)(offset*5/width);
     switch (section) {
     case 0: switch_view(a,ORBIT_COCKPIT); break;

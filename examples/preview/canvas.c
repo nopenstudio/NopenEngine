@@ -445,7 +445,8 @@ static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, n
     if (item->kind != NUI_TEXTBOX || !item->focused) {
         uint32_t length = item->text_bytes;
         int ellipsis = modern && (modern->appearance.flags & NUI_ELLIPSIS);
-        float width = (item->kind == NUI_BUTTON || item->kind == NUI_BADGE || ellipsis) ?
+        int align_end = modern && (modern->appearance.flags & NUI_TEXT_END);
+        float width = (item->kind == NUI_BUTTON || item->kind == NUI_BADGE || ellipsis || align_end) ?
                       width_pixels(canvas, item->text, length) : 0;
         float dots = 0;
         if (ellipsis && width > text_box.width) {
@@ -465,7 +466,9 @@ static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, n
             length = low;
             width = width_pixels(canvas, item->text, length) + dots;
         }
-        if ((item->kind == NUI_BUTTON || item->kind == NUI_BADGE) &&
+        if (align_end)
+            x += fmaxf(0, text_box.width - width);
+        else if ((item->kind == NUI_BUTTON || item->kind == NUI_BADGE) &&
             (!modern || !(modern->appearance.flags & NUI_TEXT_START)))
             x += fmaxf(0, (text_box.width - width) / 2);
         glyphs(canvas, item->text, length, x, baseline, clip, color);
@@ -677,6 +680,14 @@ static void paint_modern(void *user, const nui_paint_item_v3 *item)
             shape->effect[3] = 0;
             fill = bottom = 0;
         }
+    }
+    if (item->handle == canvas->wave_panel) {
+        uint32_t before = canvas->shape_count;
+        sdf(canvas, box, clip, radii, fill, 0, 0, 0, 0, 0, alpha);
+        if (canvas->shape_count != before)
+            canvas->shapes[before].radii[0] = -8;
+        fill = bottom = border = 0;
+        width = 0;
     }
     if (fill || width || a->elevation)
         sdf(canvas, box, parent, radii, fill, bottom, border, width,

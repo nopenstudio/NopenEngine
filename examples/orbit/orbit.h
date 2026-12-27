@@ -39,6 +39,7 @@ typedef struct {
     uint32_t shimmer_duration;
     nui_particle_burst burst;
     magma_orbit_storage storage;
+    int battery_percent;
     const char *data_path;
     uint32_t *image, *previous_pixels, width,height,id,serial,pending;
     struct npi_damage damage, compose_area;
@@ -70,6 +71,7 @@ nui_handle orbit_item(nui_context *,nui_handle, nui_kind,nui_rect,const char *,u
 nui_handle orbit_base(nui_context **);
 int orbit_canvas(orbit_host *);
 float orbit_dock_width(const orbit_host *);
+nui_rect orbit_home_launcher(const orbit_host *);
 nui_rect orbit_home_list(const orbit_host *);
 unsigned orbit_home_rows(const orbit_host *);
 void orbit_home(orbit_host *, nui_context *, nui_handle);

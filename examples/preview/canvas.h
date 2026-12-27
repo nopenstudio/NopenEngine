@@ -25,7 +25,7 @@ typedef struct {
     int modern;
     uint32_t pil_tasarrufu, backdrop_count;
     uint32_t pixel_width, pixel_height;
-    nui_handle backdrop_end, glass_panel;
+    nui_handle backdrop_end, glass_panel, wave_panel;
     const nui_context *visual_ui;
     float scale;
     int failed;
