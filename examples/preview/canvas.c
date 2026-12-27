@@ -7,6 +7,18 @@
 
 #define MAX_VERTICES 2000000u
 
+#define GLYPH_CACHE_SLOTS 512u
+#define MAX_CACHED_SPANS 4096u
+
+typedef struct { uint16_t x, y, width, alpha; } glyph_span;
+typedef struct {
+    uint32_t size, glyph, count;
+    float advance;
+    int left, top;
+    glyph_span *spans;
+} cached_glyph;
+struct glyph_cache { cached_glyph entry[GLYPH_CACHE_SLOTS]; };
+
 int canvas_open(preview_canvas *canvas, const char *font)
 {
     return FT_Init_FreeType(&canvas->library) == 0 &&
@@ -17,6 +29,12 @@ int canvas_open(preview_canvas *canvas, const char *font)
 void canvas_close(preview_canvas *canvas)
 {
     free(canvas->vertices);
+    free(canvas->shapes);
+    if (canvas->glyph_cache) {
+        for (unsigned i = 0; i < GLYPH_CACHE_SLOTS; ++i)
+            free(canvas->glyph_cache->entry[i].spans);
+        free(canvas->glyph_cache);
+    }
     if (canvas->face)
         FT_Done_Face(canvas->face);
     if (canvas->library)
@@ -45,6 +63,46 @@ static float kerning(FT_Face face, FT_UInt left, FT_UInt right)
     return (float)adjustment.x / 64.0f;
 }
 
+static cached_glyph *cached(preview_canvas *canvas, FT_UInt glyph)
+{
+    if (!canvas->glyph_cache)
+        return NULL;
+    unsigned index = ((glyph * 2654435761u) ^ (canvas->font_pixels * 1610612741u)) & (GLYPH_CACHE_SLOTS - 1);
+    cached_glyph *entry = &canvas->glyph_cache->entry[index];
+    return entry->glyph == glyph && entry->size == canvas->font_pixels ? entry : NULL;
+}
+
+static void remember(preview_canvas *canvas, FT_UInt glyph)
+{
+    if (!canvas->glyph_cache)
+        return;
+    unsigned index = ((glyph * 2654435761u) ^ (canvas->font_pixels * 1610612741u)) & (GLYPH_CACHE_SLOTS - 1);
+    cached_glyph *entry = &canvas->glyph_cache->entry[index];
+    const FT_GlyphSlot view = canvas->face->glyph;
+    const FT_Bitmap *bitmap = &view->bitmap;
+    uint32_t pixels = bitmap->width * bitmap->rows;
+    if (pixels > MAX_CACHED_SPANS || bitmap->pitch < 0 ||
+        (pixels && (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY || bitmap->num_grays != 256)))
+        return;
+    glyph_span *spans = pixels ? malloc((size_t)pixels * sizeof(*spans)) : NULL;
+    if (pixels && !spans)
+        return;
+    uint32_t count = 0;
+    for (unsigned y = 0; pixels && y < bitmap->rows; ++y) {
+        const unsigned char *row = bitmap->buffer + (size_t)bitmap->pitch * y;
+        for (unsigned col = 0; col < bitmap->width;) {
+            unsigned x = col, alpha = row[col++];
+            while (col < bitmap->width && row[col] == alpha)
+                ++col;
+            if (alpha)
+                spans[count++] = (glyph_span){(uint16_t)x, (uint16_t)y, (uint16_t)(col-x), (uint16_t)alpha};
+        }
+    }
+    free(entry->spans);
+    *entry = (cached_glyph){canvas->font_pixels,glyph,count,(float)view->advance.x/64.0f,
+                            view->bitmap_left,view->bitmap_top,spans};
+}
+
 static float width_pixels(preview_canvas *canvas, const char *text, uint32_t length)
 {
     FT_Face face = canvas->face;
@@ -53,11 +111,12 @@ static float width_pixels(preview_canvas *canvas, const char *text, uint32_t len
     FT_UInt previous = 0;
     while (cursor < length) {
         FT_UInt glyph = FT_Get_Char_Index(face, nui_utf8_next(text, length, &cursor));
-        if (FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT)) {
+        cached_glyph *entry = canvas->modern ? cached(canvas,glyph) : NULL;
+        if (!entry && FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT)) {
             canvas->failed = 1;
             break;
         }
-        width += kerning(face, previous, glyph) + (float)face->glyph->advance.x / 64.0f;
+        width += kerning(face, previous, glyph) + (entry ? entry->advance : (float)face->glyph->advance.x / 64.0f);
         previous = glyph;
     }
     return width;
@@ -87,12 +146,86 @@ static nui_rect intersect(nui_rect first, nui_rect second)
                           fmaxf(0, fminf(first.y + first.height, second.y + second.height) - y)};
 }
 
+static void rgba(float output[4], uint32_t color, float alpha)
+{
+    output[0] = (color >> 24) / 255.0f;
+    output[1] = ((color >> 16) & 255) / 255.0f;
+    output[2] = ((color >> 8) & 255) / 255.0f;
+    output[3] = (color & 255) / 255.0f * alpha;
+}
+
+static nui_rect transform(const preview_canvas *canvas, nui_rect box)
+{
+    float z = canvas->zoom;
+    return (nui_rect){canvas->origin_x + (box.x - canvas->origin_x) * z,
+                      canvas->origin_y + (box.y - canvas->origin_y) * z, box.width * z, box.height * z};
+}
+
+static void shape_clip(preview_canvas *canvas, uint32_t index, float box[4], float radii[4])
+{
+    if (canvas->rounded_count <= index) {
+        memset(box,0,4*sizeof(*box));
+        memset(radii,0,4*sizeof(*radii));
+        return;
+    }
+    const nui_rounded_clip *clip = &canvas->rounded[index];
+    nui_rect bounds = transform(canvas, to_pixels(clip->bounds, canvas->scale));
+    box[0] = bounds.x; box[1] = bounds.y; box[2] = bounds.width; box[3] = bounds.height;
+    for (unsigned i = 0; i < 4; ++i)
+        radii[i] = clip->corner[i] * canvas->scale * canvas->zoom;
+}
+
+static void sdf(preview_canvas *canvas, nui_rect box, nui_rect clip, const float radius[4],
+                uint32_t top, uint32_t bottom, uint32_t border, float width,
+                float highlight, float sigma, float opacity)
+{
+    if (canvas->failed || box.width <= 0 || box.height <= 0 || clip.width <= 0 || clip.height <= 0)
+        return;
+    if (canvas->shape_count == canvas->shape_capacity) {
+        uint32_t capacity = canvas->shape_capacity ? canvas->shape_capacity * 2 : 4096;
+        if (capacity > 262144) {
+            canvas->failed = 1;
+            return;
+        }
+        nui_vk_shape_v1 *shapes = realloc(canvas->shapes, sizeof(*shapes) * capacity);
+        if (!shapes) {
+            canvas->failed = 1;
+            return;
+        }
+        canvas->shapes = shapes;
+        canvas->shape_capacity = capacity;
+    }
+    box = transform(canvas, box);
+    clip = transform(canvas, clip);
+    nui_vk_shape_v1 *shape = &canvas->shapes[canvas->shape_count++];
+    shape->box[0] = box.x; shape->box[1] = box.y; shape->box[2] = box.width; shape->box[3] = box.height;
+    shape->clip[0] = clip.x; shape->clip[1] = clip.y;
+    shape->clip[2] = clip.x + clip.width; shape->clip[3] = clip.y + clip.height;
+    shape->effect[0] = width * canvas->zoom;
+    shape->effect[1] = highlight;
+    shape->effect[2] = sigma * canvas->zoom;
+    shape->effect[3] = .31f * opacity * canvas->opacity;
+    for (unsigned i = 0; i < 4; ++i)
+        shape->radii[i] = radius[i] * canvas->zoom;
+    rgba(shape->top, top, opacity * canvas->opacity);
+    rgba(shape->bottom, bottom, opacity * canvas->opacity);
+    rgba(shape->border, border, opacity * canvas->opacity);
+    shape_clip(canvas, 0, shape->round_box1, shape->round_radii1);
+    shape_clip(canvas, 1, shape->round_box2, shape->round_radii2);
+}
+
 static void quad(preview_canvas *canvas, nui_rect box, nui_rect clip, uint32_t color,
                  float radius, float border, float coverage)
 {
     nui_rect visible = intersect(box, clip);
     if (canvas->failed || visible.width <= 0 || visible.height <= 0 || !(color & 0xffu))
         return;
+    if (canvas->modern) {
+        float corners[] = {radius, radius, radius, radius};
+        sdf(canvas, box, clip, corners, border ? 0 : color, border ? 0 : color,
+            border ? color : 0, border, 0, 0, coverage);
+        return;
+    }
     if (canvas->count > MAX_VERTICES - 6) {
         canvas->failed = 1;
         return;
@@ -163,41 +296,82 @@ static void glyphs(preview_canvas *canvas, const char *text, uint32_t length,
     uint32_t cursor = 0;
     while (!canvas->failed && cursor < length && x < clip.x + clip.width + canvas->font_pixels) {
         FT_UInt glyph = FT_Get_Char_Index(face, nui_utf8_next(text, length, &cursor));
-        if (FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT)) {
-            canvas->failed = 1;
-            break;
-        }
+        cached_glyph *entry = canvas->modern ? cached(canvas,glyph) : NULL;
         x += kerning(face, previous, glyph);
-        if (x + canvas->font_pixels >= clip.x) {
-            if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL)) {
+        float origin = roundf(x);
+        if (entry) {
+            if (x + canvas->font_pixels >= clip.x)
+                for (uint32_t i = 0; i < entry->count; ++i) {
+                    glyph_span span = entry->spans[i];
+                    quad(canvas,(nui_rect){origin+entry->left+span.x,baseline-entry->top+span.y,span.width,1},
+                         clip,color,-1,0,span.alpha/255.0f);
+                }
+            x += entry->advance;
+        } else {
+            if (FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT)) {
                 canvas->failed = 1;
                 break;
             }
-            raster_bitmap(canvas, &face->glyph->bitmap, roundf(x) + face->glyph->bitmap_left,
-                          baseline - face->glyph->bitmap_top, clip, color);
+            if (x + canvas->font_pixels >= clip.x) {
+                if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL)) {
+                    canvas->failed = 1;
+                    break;
+                }
+                raster_bitmap(canvas, &face->glyph->bitmap, origin + face->glyph->bitmap_left,
+                              baseline - face->glyph->bitmap_top, clip, color);
+                if (canvas->modern)
+                    remember(canvas,glyph);
+            }
+            x += (float)face->glyph->advance.x / 64.0f;
         }
-        x += (float)face->glyph->advance.x / 64.0f;
         previous = glyph;
     }
 }
 
-static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, nui_rect box, nui_rect clip)
+static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, nui_rect box, nui_rect clip,
+                       const nui_paint_item_v3 *modern)
 {
     const nui_paint_item *item = &entry->item;
     if (!set_font(canvas, item->style.font_size))
         return;
-    float padding = item->kind == NUI_TEXT ? 0 : 12 * canvas->scale;
+    float padding = item->kind == NUI_TEXT ? 0 : (item->kind == NUI_BADGE ? 8 : 12) * canvas->scale;
     nui_rect text_box = {box.x + padding, box.y, fmaxf(0, box.width - 2 * padding), box.height};
     clip = intersect(clip, text_box);
     FT_Size_Metrics metrics = canvas->face->size->metrics;
     float baseline = roundf(box.y + (box.height + (float)(metrics.ascender + metrics.descender) / 64.0f) / 2);
     float x = text_box.x;
     uint32_t color = item->style.foreground;
-    if (item->kind == NUI_BUTTON) {
-        x += fmaxf(0, (text_box.width - width_pixels(canvas, item->text, item->text_bytes)) / 2);
-    }
+    if (modern && item->kind == NUI_TEXTBOX && !item->text_bytes && !item->preedit_bytes && modern->placeholder_bytes)
+        glyphs(canvas, modern->placeholder, modern->placeholder_bytes, x, baseline, clip, canvas->tokens.muted);
     if (item->kind != NUI_TEXTBOX || !item->focused) {
-        glyphs(canvas, item->text, item->text_bytes, x, baseline, clip, color);
+        uint32_t length = item->text_bytes;
+        int ellipsis = modern && (modern->appearance.flags & NUI_ELLIPSIS);
+        float width = (item->kind == NUI_BUTTON || item->kind == NUI_BADGE || ellipsis) ?
+                      width_pixels(canvas, item->text, length) : 0;
+        float dots = 0;
+        if (ellipsis && width > text_box.width) {
+            dots = width_pixels(canvas, "...", 3);
+            uint32_t low = 0, high = length;
+            while (low < high) {
+                uint32_t mid = (low + high) / 2;
+                if (mid && ((unsigned char)item->text[mid] & 0xc0u) == 0x80u)
+                    mid = nui_utf8_previous(item->text, mid + 1);
+                uint32_t next = mid;
+                nui_utf8_next(item->text, length, &next);
+                if (width_pixels(canvas, item->text, next) + dots <= text_box.width)
+                    low = next;
+                else
+                    high = mid;
+            }
+            length = low;
+            width = width_pixels(canvas, item->text, length) + dots;
+        }
+        if ((item->kind == NUI_BUTTON || item->kind == NUI_BADGE) &&
+            (!modern || !(modern->appearance.flags & NUI_TEXT_START)))
+            x += fmaxf(0, (text_box.width - width) / 2);
+        glyphs(canvas, item->text, length, x, baseline, clip, color);
+        if (dots)
+            glyphs(canvas, "...", 3, x + width - dots, baseline, clip, color);
         return;
     }
     uint32_t prefix_bytes = item->preedit_bytes ? entry->selection_start : item->caret_byte;
@@ -225,7 +399,7 @@ static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, n
     }
     float font_height = canvas->font_pixels;
     quad(canvas, (nui_rect){roundf(caret + composition), baseline - font_height * 0.85f, 1, font_height},
-         clip, color, -1, 0, 1);
+         clip, color, -1, 0, modern ? modern->caret : 1);
 }
 
 static void paint_item(void *user, const nui_paint_item_v2 *entry)
@@ -240,12 +414,171 @@ static void paint_item(void *user, const nui_paint_item_v2 *entry)
     if (item->style.border_width > 0)
         quad(canvas, box, clip, item->style.border, radius, item->style.border_width * canvas->scale, 1);
     if (item->text_bytes || (item->kind == NUI_TEXTBOX && item->focused))
-        paint_text(canvas, entry, box, clip);
+        paint_text(canvas, entry, box, clip, NULL);
 }
 
 int canvas_draw(preview_canvas *canvas, nui_context *ui)
 {
-    canvas->failed = 0;
+    canvas->failed = canvas->modern = 0;
     canvas->count = 0;
     return nui_visit_v2(ui, paint_item, canvas) == NUI_OK && !canvas->failed;
+}
+
+static uint32_t blend(uint32_t a, uint32_t b, float portion)
+{
+    uint32_t out = 0;
+    for (unsigned i = 0; i < 32; i += 8) {
+        float x = (float)((a >> i) & 255), y = (float)((b >> i) & 255);
+        out |= (uint32_t)(x + (y - x) * portion + .5f) << i;
+    }
+    return out;
+}
+
+static uint32_t tone(const nui_tokens *t, uint32_t value)
+{
+    const uint32_t tones[] = {0, t->canvas, t->surface, t->elevated, t->card,
+                              t->accent, t->danger, t->success, t->muted};
+    return tones[value];
+}
+
+static void pill(preview_canvas *canvas, nui_rect box, nui_rect clip, uint32_t color, float alpha)
+{
+    float radius = fminf(box.width, box.height) / 2;
+    const float radii[] = {radius, radius, radius, radius};
+    sdf(canvas, box, clip, radii, color, color, 0, 0, .07f, 0, alpha);
+}
+
+static void indicators(preview_canvas *canvas, const nui_paint_item_v3 *entry,
+                       nui_rect box, nui_rect clip, float alpha)
+{
+    const nui_tokens *t = &canvas->tokens;
+    float s = canvas->scale, middle = box.y + box.height / 2;
+    float value = fminf(1, fmaxf(0, entry->value));
+    switch (entry->base.item.kind) {
+    case NUI_SWITCH: {
+        uint32_t track = blend(t->line, t->accent, value);
+        float diameter = box.height - 8 * s;
+        pill(canvas, box, clip, track, alpha);
+        pill(canvas, (nui_rect){box.x + 4*s + (box.width - diameter - 8*s) * value,
+                                box.y+4*s, diameter, diameter}, clip, blend(t->text, t->on_accent, value), alpha);
+        break;
+    }
+    case NUI_SLIDER:
+    case NUI_PROGRESS: {
+        int slider = entry->base.item.kind == NUI_SLIDER;
+        float height = slider ? 6*s : box.height, inset = slider ? 10*s : 0;
+        nui_rect track = {box.x + inset, middle - height/2, fmaxf(0, box.width - 2*inset), height};
+        pill(canvas, track, clip, t->line, alpha);
+        track.width *= value;
+        pill(canvas, track, clip, t->accent, alpha);
+        if (slider) {
+            float radius = (7 + 2 * entry->pressed) * s;
+            pill(canvas, (nui_rect){track.x + track.width - radius, middle - radius, 2*radius, 2*radius},
+                 clip, t->accent, alpha);
+        }
+        break;
+    }
+    case NUI_TABS:
+        if (entry->child_count) {
+            float cell = box.width / entry->child_count;
+            pill(canvas, (nui_rect){box.x + cell * entry->value + 12*s, box.y + box.height - 3*s,
+                                    fmaxf(0, cell - 24*s), 2*s}, clip, t->accent, alpha);
+        }
+        break;
+    case NUI_SCROLLVIEW:
+        if (entry->scrollbar > 0 && entry->scroll_limit > 0) {
+            float height = fmaxf(24*s, box.height * box.height / (box.height + entry->scroll_limit*s));
+            float scroll = fminf(1, fmaxf(0, entry->scroll / entry->scroll_limit));
+            pill(canvas, (nui_rect){box.x + box.width - 7*s, box.y + (box.height-height)*scroll,
+                                    4*s, height}, clip, t->muted, entry->scrollbar * .78f);
+        }
+        break;
+    default: break;
+    }
+}
+
+static void paint_modern(void *user, const nui_paint_item_v3 *item)
+{
+    preview_canvas *canvas = user;
+    if (canvas->failed)
+        return;
+    const nui_tokens *t = &canvas->tokens;
+    const float s = canvas->scale;
+    nui_paint_item_v2 base = item->base;
+    nui_kind kind = base.item.kind;
+    const nui_appearance *a = &item->appearance;
+    nui_rect box = to_pixels(base.item.bounds, s), clip = to_pixels(base.item.clip, s);
+    nui_rect parent = to_pixels(item->parent_clip, s);
+    canvas->rounded_count = item->rounded_count;
+    memcpy(canvas->rounded, item->rounded, sizeof(canvas->rounded));
+    const float roles[] = {16, 34, 22, 13};
+    const float edges[] = {0, 3, 5, 9};
+    uint32_t fill = tone(t, a->tone), fg = t->text, border = 0;
+    float radii[4];
+    for (unsigned c = 0; c < 4; ++c)
+        radii[c] = (a->version ? a->corner[c] : 10) * s;
+    if (!fill && (kind == NUI_CARD || kind == NUI_SCROLLVIEW || kind == NUI_TABS))
+        fill = kind == NUI_CARD ? t->card : t->surface;
+    if (kind == NUI_BUTTON) {
+        switch (a->variant) {
+        case NUI_PRIMARY: fill = t->accent; fg = t->on_accent; break;
+        case NUI_SECONDARY: if (!fill) fill = t->elevated; break;
+        case NUI_DANGER: fill = t->danger; fg = t->on_accent; break;
+        case NUI_GHOST: break;
+        }
+        float brighten = .14f * item->hover + .12f * item->pressed;
+        fill = blend(fill, t->muted, brighten);
+        border = fill ? blend(t->line, t->accent, item->focus) : 0;
+        float scale = 1 - item->pressed * .025f;
+        float dx = box.width * (1 - scale) / 2, dy = box.height * (1 - scale) / 2;
+        box = (nui_rect){box.x + dx, box.y + dy, box.width * scale, box.height * scale};
+    } else if (kind == NUI_TEXTBOX) {
+        fill = t->canvas;
+        border = blend(t->line, t->accent, item->focus);
+    } else if (kind == NUI_BADGE) {
+        uint32_t marker = fill ? fill : t->accent;
+        fg = marker;
+        fill = blend(t->surface, marker, .15f);
+        border = blend(t->line, marker, .30f);
+    } else if (kind == NUI_TEXT) {
+        if (fill)
+            fg = fill;
+        else if (a->typography == NUI_LABEL)
+            fg = t->muted;
+        fill = 0;
+    } else if (fill && a->tone != NUI_TONE_CANVAS) {
+        border = t->line;
+    }
+    if (item->explicit_style.mask & NUI_STYLE_FOREGROUND)
+        fg = item->explicit_style.foreground;
+    float alpha = .44f + item->enabled * .56f;
+    uint32_t bottom = (a->flags & NUI_GRADIENT) && fill ? blend(fill, t->canvas, .30f) : fill;
+    if (fill || border || a->elevation)
+        sdf(canvas, box, parent, radii, fill, bottom, border, border ? .9f*s : 0,
+            a->flags & NUI_HIGHLIGHT ? .13f : .0f, edges[a->elevation]*s, alpha);
+    if (item->focus > .001f && (kind == NUI_BUTTON || kind == NUI_TEXTBOX || kind == NUI_SWITCH || kind == NUI_SLIDER)) {
+        nui_rect ring = {box.x-2*s,box.y-2*s,box.width+4*s,box.height+4*s};
+        sdf(canvas, ring, parent, radii, 0, 0, t->accent, 1.25f*s, 0, 0, item->focus * .92f);
+    }
+    indicators(canvas, item, box, clip, alpha);
+    base.item.style.foreground = (fg & ~255u) | (uint32_t)((fg & 255u) * alpha);
+    base.item.style.font_size = item->explicit_style.mask & NUI_STYLE_FONT_SIZE ?
+        item->explicit_style.font_size : a->version ? roles[a->typography] : 16;
+    if (base.item.text_bytes || (kind == NUI_TEXTBOX && (base.item.focused || item->placeholder_bytes)))
+        paint_text(canvas, &base, box, clip, item);
+}
+
+int canvas_draw_modern(preview_canvas *canvas, nui_context *ui, uint32_t width, uint32_t height, float zoom, float opacity)
+{
+    canvas->modern = 1;
+    if (!canvas->glyph_cache)
+        canvas->glyph_cache = calloc(1,sizeof(*canvas->glyph_cache));
+    canvas->failed = 0;
+    canvas->shape_count = 0;
+    canvas->zoom = zoom;
+    canvas->opacity = opacity;
+    canvas->origin_x = width / 2.0f;
+    canvas->origin_y = height / 2.0f;
+    nui_get_tokens(ui, &canvas->tokens);
+    return nui_visit_v3(ui, paint_modern, canvas) == NUI_OK && !canvas->failed;
 }

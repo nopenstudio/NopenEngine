@@ -3,6 +3,30 @@
 #include <stdint.h>
 #include <stdio.h>
 
+static int test_shapes(nui_vk *renderer)
+{
+    const nui_vk_shape_v1 batch[] = {
+        {.box={0,0,90,64},.clip={0,0,90,64},.radii={-1,-1,-1,-1},
+         .top={.7f,.7f,.7f,1}},
+        {.box={12,12,34,28},.clip={0,0,90,64},.radii={12,0,6,1},
+         .top={0,.8f,.1f,1},.bottom={0,.2f,.1f,1},.border={1,1,1,1},
+         .effect={1,.05f,3,.4f}},
+        {.box={55,8,28,38},.clip={55,8,83,46},.radii={-1,-1,-1,-1},
+         .top={1,0,0,1},.round_box1={55,8,28,38},.round_radii1={14,1,1,1},
+         .round_box2={59,12,22,29},.round_radii2={2,4,10,2}}
+    };
+    const void *memory;
+    if (nui_vk_read_shapes_v1(renderer,90,64,batch,3,&memory)!=VK_SUCCESS)
+        return 0;
+    const uint8_t *pixels=memory;
+    const uint8_t *background=pixels+(2*90+2)*4, *shadow=pixels+(43*90+30)*4;
+    const uint8_t *top=pixels+(17*90+29)*4, *bottom=pixels+(34*90+29)*4;
+    const uint8_t *rounded=pixels+(13*90+13)*4, *square=pixels+(15*90+42)*4;
+    const uint8_t *clip_corner=pixels+(26*90+57)*4, *clip_center=pixels+(23*90+68)*4;
+    return shadow[0]<background[0] && top[1]>bottom[1] && rounded[2]>square[2] &&
+           clip_corner[1]==background[1] && clip_center[2]==255 && clip_center[1]==0;
+}
+
 int main(void)
 {
     nui_vk *renderer = NULL;
@@ -29,9 +53,11 @@ int main(void)
             break;
         }
     }
+    if (result == VK_SUCCESS && !test_shapes(renderer))
+        result = VK_ERROR_UNKNOWN;
     nui_vk_destroy(renderer);
     if (result == VK_SUCCESS)
-        puts("PASS Vulkan offscreen BGRA8 readback, resize and pixel verification");
+        puts("PASS Vulkan offscreen legacy pixels and analytic SDF radii, gradient, GPU shadow and two rounded clips");
     else
         fprintf(stderr, "Vulkan offscreen readback failed (%d)\n", result);
     return result != VK_SUCCESS;

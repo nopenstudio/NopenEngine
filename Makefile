@@ -23,11 +23,11 @@ VULKAN_CFLAGS = $(shell $(PKG_CONFIG) --cflags vulkan)
 VULKAN_LIBS = $(shell $(PKG_CONFIG) --libs vulkan)
 PREVIEW_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 freetype2)
 PREVIEW_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 freetype2)
-CORE := $(addprefix $(BUILD_DIR)/,ui.o layout.o input.o)
+CORE := $(addprefix $(BUILD_DIR)/,ui.o layout.o input.o modern.o)
 RUNTIME_LIB := $(BUILD_DIR)/runtime/build/libnopen_runtime.so
 RUNTIME_SOURCES := $(addprefix $(RUNTIME)/src/,napp_loader.c napp_verifier.c napp_native.c napp_vm.c napp_disasm.c nopen_embed.c nopen_std_native.c)
 RUNTIME_FLAGS = -I"$(RUNTIME)/include" -I"$(RUNTIME)/src" $(CFLAGS) -std=c11 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off $(SAN_FLAGS)
-CORE_HEADERS := ui/include/nopenui/ui.h ui/src/internal.h ui/src/utf8.h
+CORE_HEADERS := ui/include/nopenui/ui.h ui/src/internal.h ui/src/utf8.h ui/include/nopenui/modern.h
 MANIFEST := $(BUILD_DIR)/nopen.ui.npm2
 COMPILER_DLL := $(BUILD_DIR)/compiler/Nopen.Compiler.dll
 PREVIEW_APPS := $(addprefix $(BUILD_DIR)/,theme.app launch.app settings.app)
@@ -35,7 +35,9 @@ NATIVE_IMPORTS := --native-manifest "$(MANIFEST)" \
 	--native-import UI.Durum nopen.ui durum --native-import UI.DurumYaz nopen.ui durumyaz \
 	--native-import UI.Girdi nopen.ui girdi --native-import UI.MetinYaz nopen.ui metinyaz \
 	--native-import UI.Olay nopen.ui olay --native-import UI.Tema nopen.ui tema \
-	--native-import UI.TemaYaz nopen.ui temayaz
+	--native-import UI.TemaYaz nopen.ui temayaz \
+	--native-import UI.Değer nopen.ui deger --native-import UI.DeğerYaz nopen.ui degeryaz \
+	--native-import UI.Bileşen nopen.ui bilesen
 
 CFLAGS ?= -O2 -g
 .DEFAULT_GOAL := all
@@ -84,7 +86,7 @@ $(BUILD_DIR)/%.app: examples/preview/%.ns $(COMPILER_DLL) $(MANIFEST)
 $(BUILD_DIR)/script_%.app: tests/script_%.ns $(COMPILER_DLL) $(MANIFEST)
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" -o "$@" $(NATIVE_IMPORTS)
 
-$(BUILD_DIR)/script.o: ui/src/script.c ui/src/utf8.h ui/include/nopenui/script.h ui/include/nopenui/ui.h $(BUILD_DIR)/ui_manifest.h $(RUNTIME_LIB)
+$(BUILD_DIR)/script.o: ui/src/script.c $(CORE_HEADERS) ui/include/nopenui/script.h $(BUILD_DIR)/ui_manifest.h $(RUNTIME_LIB)
 	$(COMPILE) -I"$(BUILD_DIR)" -I"$(RUNTIME)/src" -I"$(RUNTIME)/include" -fPIC -c "$<" -o "$@"
 
 $(BUILD_DIR)/libnopenui_script.a: $(BUILD_DIR)/script.o
@@ -100,8 +102,11 @@ test-runtime: $(BUILD_DIR)/test-runtime $(BUILD_DIR)/theme.app $(BUILD_DIR)/laun
 $(BUILD_DIR)/%.spv: ui/shaders/ui.% | $(BUILD_DIR)
 	$(GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
 
-$(BUILD_DIR)/ui_shaders.h: ui/shaders/embed.py $(BUILD_DIR)/vert.spv $(BUILD_DIR)/frag.spv
-	$(PYTHON) "$<" "$@" "$(BUILD_DIR)/vert.spv" "$(BUILD_DIR)/frag.spv"
+$(BUILD_DIR)/shape-%.spv: ui/shaders/shape.% | $(BUILD_DIR)
+	$(GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+
+$(BUILD_DIR)/ui_shaders.h: ui/shaders/embed.py $(BUILD_DIR)/vert.spv $(BUILD_DIR)/frag.spv $(BUILD_DIR)/shape-vert.spv $(BUILD_DIR)/shape-frag.spv
+	$(PYTHON) "$<" "$@" $(filter %.spv,$^)
 
 $(BUILD_DIR)/vulkan.o: ui/src/vulkan.c ui/include/nopenui/vulkan.h $(BUILD_DIR)/ui_shaders.h
 	$(COMPILE) $(VULKAN_CFLAGS) -I"$(BUILD_DIR)" -fPIC -c "$<" -o "$@"
@@ -151,3 +156,63 @@ $(BUILD_DIR)/test-readback: tests/readback.c ui/include/nopenui/vulkan.h $(BUILD
 
 test-readback: $(BUILD_DIR)/test-readback
 	"$<"
+
+SHOWCASE_APPS := $(addprefix $(BUILD_DIR)/,show-dark.app show-opacity.app show-notice.app launch.app)
+.PHONY: showcase run-showcase verify-showcase
+showcase: $(BUILD_DIR)/nopenium-showcase $(SHOWCASE_APPS)
+
+$(BUILD_DIR)/show-%.app: examples/showcase/%.ns $(COMPILER_DLL) $(MANIFEST)
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" -o "$@" $(NATIVE_IMPORTS)
+
+$(BUILD_DIR)/nopenium-showcase: examples/showcase/main.c examples/showcase/view.c examples/showcase/view.h \
+		examples/preview/canvas.c examples/preview/canvas.h $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
+		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
+	$(COMPILE) $(VULKAN_CFLAGS) $(PREVIEW_CFLAGS) -Iui/src -Iexamples/preview \
+		examples/showcase/main.c examples/showcase/view.c examples/preview/canvas.c \
+		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
+		$(APP_LINK) $(VULKAN_LIBS) $(PREVIEW_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
+		-Wl,-rpath,'$$ORIGIN/runtime/build' -lm -o "$@"
+
+run-showcase: showcase
+	"$(BUILD_DIR)/nopenium-showcase" "$(BUILD_DIR)"
+
+verify-showcase: showcase
+	"$(BUILD_DIR)/nopenium-showcase" "$(BUILD_DIR)" --verify
+
+.PHONY: native-showcase
+native-showcase: native $(BUILD_DIR)/nopenium-showcase-npi $(SHOWCASE_APPS)
+
+$(BUILD_DIR)/nopenium-showcase-npi: examples/showcase/native.c examples/showcase/view.c examples/showcase/view.h \
+		examples/preview/canvas.c examples/preview/canvas.h $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
+		$(NPI_HEADER) $(NPI_LIB) $(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
+	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
+		examples/showcase/native.c examples/showcase/view.c examples/preview/canvas.c "$(NPI_LIB)" \
+		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
+		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
+		-Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
+
+.PHONY: test-modern
+test-modern: $(BUILD_DIR)/test-modern
+	"$<"
+
+$(BUILD_DIR)/test-modern: tests/modern.c $(BUILD_DIR)/libnopenui.a
+	$(COMPILE) "$<" "$(BUILD_DIR)/libnopenui.a" $(APP_LINK) -lm -o "$@"
+
+ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c worker.c verify.c desktop.c)
+ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h cursor.inc launcher_icon.inc) \
+	$(abspath $(NOPEN_OS))/include/nopenos/orbit.h
+.PHONY: orbit test-orbit
+orbit: $(BUILD_DIR)/nopenium-orbit $(BUILD_DIR)/launch.app
+
+$(BUILD_DIR)/nopenium-orbit: $(ORBIT_SOURCES) $(ORBIT_HEADERS) $(NPI_HEADER) $(NPI_LIB) \
+		examples/preview/canvas.c examples/preview/canvas.h $(CORE_HEADERS) \
+		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
+	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
+		$(ORBIT_SOURCES) examples/preview/canvas.c "$(NPI_LIB)" \
+		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
+		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
+		-Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
+
+test-orbit: orbit
+	mkdir -p "$(BUILD_DIR)/orbit-captures"
+	"$(BUILD_DIR)/nopenium-orbit" --verify "$(BUILD_DIR)/orbit-captures" "$(BUILD_DIR)/launch.app"

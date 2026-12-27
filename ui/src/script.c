@@ -1,5 +1,8 @@
 #include "nopenui/script.h"
 #include "utf8.h"
+#include "internal.h"
+
+#include <math.h>
 
 #include "napp_native.h"
 #include "nopen_embed.h"
@@ -15,6 +18,9 @@ struct nui_script {
     nopen_runtime_t *runtime;
     uint64_t state_bits, pending_state_bits;
     nui_theme pending_theme;
+    nui_handle read_value, write_value;
+    float pending_value;
+    uint32_t value_dirty;
     uint32_t text_dirty, theme_dirty, pending_bytes;
     char pending_text[NUI_TEXT_LIMIT + 1u];
     char error[512];
@@ -125,6 +131,48 @@ static np_status NP_CALL write_text(np_context *ctx, const np_api_v1 *api, const
     return NP_OK;
 }
 
+static np_status NP_CALL read_kind(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    (void)call;
+    nui_script *script = nopen_native_host_data(ctx);
+    nui_kind kind;
+    if (!script || nui_get_kind(script->ui, script->binding.source, &kind) != NUI_OK)
+        return NP_E_CONTEXT;
+    return emit_int(ctx, api, kind);
+}
+
+static np_status NP_CALL read_value(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    (void)call;
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !script->read_value)
+        return NP_E_PERMISSION;
+    float value = script->pending_value;
+    if (!(script->value_dirty && script->read_value == script->write_value) &&
+        nui_get_value(script->ui, script->read_value, &value) != NUI_OK)
+        return NP_E_NULL;
+    return emit_int(ctx, api, (uint64_t)lroundf(value * 1000));
+}
+
+static np_status NP_CALL write_value(np_context *ctx, const np_api_v1 *api, const np_call_v1 *call)
+{
+    nui_script *script = nopen_native_host_data(ctx);
+    if (!script || !script->write_value)
+        return NP_E_PERMISSION;
+    uint64_t scaled;
+    np_status status = read_int(ctx, api, call, &scaled);
+    if (status != NP_OK)
+        return status;
+    if (scaled > (uint64_t)NUI_SLOTS * 1000)
+        return NP_E_RANGE;
+    float value = (float)scaled / 1000;
+    if (nui_check_value(script->ui, script->write_value, value) != NUI_OK)
+        return NP_E_RANGE;
+    script->pending_value = value;
+    script->value_dirty = 1;
+    return NP_OK;
+}
+
 #include "ui_manifest.h"
 
 static const np_module_v1 module = {
@@ -145,7 +193,7 @@ nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, c
                            nui_script **out, char *diagnostic, uint32_t capacity)
 {
     if (!ui || !binding || !app_path || !out || (capacity && !diagnostic) ||
-        binding->event < NUI_CLICK || binding->event > NUI_FOCUS_OUT ||
+        binding->event < NUI_CLICK || binding->event > NUI_VALUE_CHANGED ||
         (binding->permissions & ~(NUI_SCRIPT_THEME | NUI_SCRIPT_STATE)))
         return NUI_INVALID;
     nui_rect bounds;
@@ -178,6 +226,27 @@ nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, c
     return NUI_OK;
 }
 
+nui_status nui_script_open_v2(nui_context *ui, const nui_script_binding_v2 *binding, const char *path,
+                             nui_script **out, char *diagnostic, uint32_t capacity)
+{
+    if (!binding || binding->version != NUI_SCRIPT_BINDING_V2 || !out)
+        return NUI_INVALID;
+    float value;
+    nui_status status = binding->read_value ? nui_get_value(ui, binding->read_value, &value) : NUI_OK;
+    if (status == NUI_OK && binding->write_value)
+        status = nui_get_value(ui, binding->write_value, &value);
+    if (status != NUI_OK)
+        return status;
+    nui_script *script;
+    status = nui_script_open(ui, &binding->base, path, &script, diagnostic, capacity);
+    if (status == NUI_OK) {
+        script->read_value = binding->read_value;
+        script->write_value = binding->write_value;
+        *out = script;
+    }
+    return status;
+}
+
 void nui_script_close(nui_script *script)
 {
     if (script) {
@@ -196,7 +265,7 @@ nui_status nui_script_dispatch(nui_script *script, const nui_event *event)
     nui_status status = nui_bounds(script->ui, event->source, &bounds);
     if (status != NUI_OK)
         return status;
-    script->text_dirty = script->theme_dirty = 0;
+    script->text_dirty = script->theme_dirty = script->value_dirty = 0;
     script->pending_state_bits = script->state_bits;
     script->pending_theme = nui_get_theme(script->ui);
     script->error[0] = 0;
@@ -211,6 +280,8 @@ nui_status nui_script_dispatch(nui_script *script, const nui_event *event)
             return status;
         }
     }
+    if (script->value_dirty)
+        nui_set_value(script->ui, script->write_value, script->pending_value);
     if (script->theme_dirty)
         nui_set_theme(script->ui, script->pending_theme);
     script->state_bits = script->pending_state_bits;
