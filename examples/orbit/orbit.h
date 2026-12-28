@@ -44,7 +44,7 @@ typedef struct {
     magma_orbit_storage storage;
     int battery_percent;
     const char *data_path;
-    uint32_t *image, *previous_pixels, width,height,id,serial,pending;
+    uint32_t *image, *previous_pixels, width,height,id,serial,pending,dpi;
     struct npi_damage damage, compose_area;
     enum orbit_mode painted_mode;
     int painted, cursor_x, cursor_y;
@@ -68,12 +68,16 @@ typedef struct {
     unsigned command_bytes;
 } orbit_host;
 extern const char *const orbit_app_names[ORBIT_APPS];
-extern const nui_tokens orbit_palette;
 
 nui_handle orbit_item(nui_context *,nui_handle, nui_kind,nui_rect,const char *,uint32_t,uint32_t);
 nui_handle orbit_base(nui_context **);
 int orbit_canvas(orbit_host *);
-float orbit_dock_width(const orbit_host *);
+float orbit_ui_scale(const orbit_host *);
+nui_rect orbit_dock_bounds(const orbit_host *);
+int orbit_dock_hit(const orbit_host *, float x, float y);
+void orbit_dock(orbit_host *, nui_context *, nui_handle);
+void orbit_dock_icons(orbit_host *);
+void orbit_wallpaper_load(orbit_host *);
 nui_rect orbit_home_launcher(const orbit_host *);
 nui_rect orbit_home_list(const orbit_host *);
 unsigned orbit_home_rows(const orbit_host *);

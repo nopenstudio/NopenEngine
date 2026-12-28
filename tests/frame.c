@@ -43,6 +43,7 @@ int main(void)
     nui_handle root, node;
     CHECK(nui_create(NUI_ABI_VERSION, &ui) == NUI_OK);
     CHECK(canvas_open(&canvas, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"));
+    CHECK(canvas_bold_font(&canvas, "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"));
     CHECK(nui_node_create(ui, NUI_STACK, &root) == NUI_OK);
     CHECK(nui_set_root(ui, root) == NUI_OK);
     for (unsigned i = 0; i < 999; ++i) {
@@ -50,6 +51,10 @@ int main(void)
         if (i < 10) {
             const char label[] = "Görev Listesi · Yapıldı";
             CHECK(nui_set_text(ui, node, label, sizeof(label)-1) == NUI_OK);
+            if (i % 2)
+                CHECK(nui_set_appearance(ui, node, &(nui_appearance){
+                    .version = NUI_MODERN_VERSION, .flags = NUI_TEXT_BOLD
+                }) == NUI_OK);
         }
         CHECK(nui_set_layout(ui, node, &(nui_layout_options){.height=i < 10 ? 32 : 1}) == NUI_OK);
         CHECK(nui_append(ui, root, node) == NUI_OK);

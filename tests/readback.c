@@ -27,6 +27,28 @@ static int test_shapes(nui_vk *renderer)
            clip_corner[1]==background[1] && clip_center[2]==255 && clip_center[1]==0;
 }
 
+static int test_wallpaper(nui_vk *renderer)
+{
+    const uint8_t srgb[] = {32,0,0,255, 96,0,0,255, 160,0,0,255, 224,0,0,255};
+    if (nui_vk_load_wallpaper(renderer, 4, 1, srgb) != VK_SUCCESS)
+        return 0;
+    const nui_vk_shape_v1 batch[] = {
+        {.box={0,0,64,32},.clip={0,0,64,32},.radii={-9},.effect={.25f,0,.5f,1}},
+        {.box={24,8,16,16},.clip={0,0,64,32},.radii={-6,4},.effect={64,32,0,0}}
+    };
+    const void *memory;
+    nui_vk_damage_v1 damage;
+    if (nui_vk_read_glass_v1(renderer, 64, 32, batch, 2, 1, VK_FALSE, &memory, &damage) != VK_SUCCESS)
+        return 0;
+    const uint8_t *pixels = memory;
+    const uint8_t left = pixels[2], middle = pixels[(16*64+32)*4+2], right = pixels[(64-1)*4+2];
+    if (!(left > 55 && left < middle && middle < right && right < 201) ||
+        nui_vk_draw_calls(renderer) != 3)
+        return 0;
+    return nui_vk_read_glass_v1(renderer, 64, 32, batch, 2, 1, VK_FALSE, &memory, &damage) == VK_SUCCESS &&
+           !damage.rect.extent.width && !nui_vk_draw_calls(renderer);
+}
+
 #ifdef __linux__
 #include <dirent.h>
 #include <errno.h>
@@ -76,7 +98,7 @@ int main(void)
             break;
         }
     }
-    if (result == VK_SUCCESS && !test_shapes(renderer))
+    if (result == VK_SUCCESS && (!test_shapes(renderer) || !test_wallpaper(renderer)))
         result = VK_ERROR_UNKNOWN;
     nui_vk_destroy(renderer);
 #ifdef __linux__
@@ -88,7 +110,7 @@ int main(void)
     }
 #endif
     if (result == VK_SUCCESS)
-        puts("PASS Vulkan offscreen legacy pixels and analytic SDF radii, gradient, GPU shadow and two rounded clips");
+        puts("PASS Vulkan offscreen legacy pixels and analytic SDF radii, gradient, GPU shadow, rounded clips and retained wallpaper");
     else
         fprintf(stderr, "Vulkan offscreen readback failed (%d)\n", result);
     return result != VK_SUCCESS;

@@ -14,6 +14,7 @@ layout(location=0) out vec4 outputColor;
 #ifdef NUI_GLASS
 layout(set=0,binding=0) uniform sampler2D backdrop;
 layout(set=0,binding=1) uniform sampler2D glyphAtlas;
+layout(set=0,binding=2) uniform sampler2D wallpaper;
 #endif
 
 float roundedDistance(vec2 p, vec4 box, vec4 corners) {
@@ -37,6 +38,19 @@ void main() {
     if (roundBox2.z > 0)
         clipAlpha *= coverage(roundedDistance(pixel, roundBox2, roundRadii2));
 #ifdef NUI_GLASS
+    if (radii.x == -9) {
+        vec2 local = (pixel - dimensions.xy) / dimensions.zw;
+        vec2 uv = parameters.xy + local * parameters.zw;
+        vec3 rgb = texture(wallpaper, uv).rgb;
+        if (radii.y != 0) {
+            // The system artwork also serves as a boot splash. Keep its waves on Ev.
+            vec2 mark = abs(uv - vec2(.5));
+            vec2 mask = 1 - smoothstep(vec2(.172, .177), vec2(.207, .215), mark);
+            rgb = mix(rgb, top.rgb, mask.x * mask.y);
+        }
+        outputColor = vec4(rgb, clipAlpha);
+        return;
+    }
     if (radii.x == -7) {
         vec2 local = (pixel - dimensions.xy) / dimensions.zw;
         vec3 fields = texture(glyphAtlas, parameters.xy + local * parameters.zw).rgb;

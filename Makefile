@@ -23,11 +23,11 @@ VULKAN_CFLAGS = $(shell $(PKG_CONFIG) --cflags vulkan)
 VULKAN_LIBS = $(shell $(PKG_CONFIG) --libs vulkan)
 PREVIEW_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 freetype2)
 PREVIEW_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 freetype2)
-CORE := $(addprefix $(BUILD_DIR)/,ui.o layout.o input.o modern.o)
+CORE := $(addprefix $(BUILD_DIR)/,ui.o layout.o input.o modern.o crimson.o)
 RUNTIME_LIB := $(BUILD_DIR)/runtime/build/libnopen_runtime.so
 RUNTIME_SOURCES := $(addprefix $(RUNTIME)/src/,napp_loader.c napp_verifier.c napp_native.c napp_vm.c napp_disasm.c nopen_embed.c nopen_std_native.c)
 RUNTIME_FLAGS = -I"$(RUNTIME)/include" -I"$(RUNTIME)/src" $(CFLAGS) -std=c11 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off $(SAN_FLAGS)
-CORE_HEADERS := ui/include/nopenui/ui.h ui/src/internal.h ui/src/utf8.h ui/include/nopenui/modern.h
+CORE_HEADERS := ui/include/nopenui/ui.h ui/src/internal.h ui/src/utf8.h ui/include/nopenui/modern.h ui/include/nopenui/crimson.h
 MANIFEST := $(BUILD_DIR)/nopen.ui.npm2
 COMPILER_DLL := $(BUILD_DIR)/compiler/Nopen.Compiler.dll
 PREVIEW_APPS := $(addprefix $(BUILD_DIR)/,theme.app launch.app settings.app)
@@ -206,19 +206,19 @@ test-modern: $(BUILD_DIR)/test-modern
 $(BUILD_DIR)/test-modern: tests/modern.c $(BUILD_DIR)/libnopenui.a
 	$(COMPILE) "$<" "$(BUILD_DIR)/libnopenui.a" $(APP_LINK) -lm -o "$@"
 
-ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c home.c worker.c verify.c desktop.c)
-ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h home_icons.h cursor.inc launcher_icon.inc) \
-	$(addprefix $(abspath $(NOPEN_OS))/include/nopenos/,orbit.h orbit_admin.h sandbox.h)
+ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c home.c worker.c verify.c desktop.c wallpaper.c)
+ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h cursor.inc launcher_icon.inc) \
+	$(addprefix $(abspath $(NOPEN_OS))/include/nopenos/,orbit.h orbit_admin.h sandbox.h roots.h)
 .PHONY: orbit test-orbit
 orbit: $(BUILD_DIR)/nopenium-orbit $(BUILD_DIR)/launch.app
 
 $(BUILD_DIR)/nopenium-orbit: $(ORBIT_SOURCES) $(ORBIT_HEADERS) $(NPI_HEADER) $(NPI_LIB) \
 		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h $(CORE_HEADERS) \
 		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
-	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
+	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) $(shell $(PKG_CONFIG) --cflags libjpeg) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
 		$(ORBIT_SOURCES) examples/preview/canvas.c "$(NPI_LIB)" \
 		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
-		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
+		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) $(shell $(PKG_CONFIG) --libs libjpeg) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
 		-Wl,--export-dynamic-symbol=memfd_create -Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
 
 test-orbit: orbit
