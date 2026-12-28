@@ -1,7 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "orbit.h"
+#include "nopenos/sandbox.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -14,6 +17,39 @@
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr,"FAIL %s:%d %s\n",__FILE__,__LINE__,#condition); return 0; \
 } } while (0)
+
+/* Desktop regression harness. The installed shell always uses Magma IPC. */
+int orbit_verify_worker(orbit_host *a, int slot, pid_t *pid, int fds[2])
+{
+    int pixels=-1, ends[2];
+    if (socketpair(AF_UNIX,SOCK_SEQPACKET | SOCK_CLOEXEC,0,ends) < 0)
+        return 0;
+    *pid = -1;
+    if (orbit_worker_buffers(ends[0],(unsigned)slot,&pixels) == 0) {
+        char fd[20], index[20];
+        snprintf(fd,sizeof(fd),"%d",ends[1]);
+        snprintf(index,sizeof(index),"%d",slot);
+        *pid = fork();
+        if (!*pid) {
+            sigset_t signals;
+            sigemptyset(&signals);
+            if (sigprocmask(SIG_SETMASK,&signals,NULL) == 0 && setsid() > 0 &&
+                fcntl(ends[1],F_SETFD,0) == 0 && magma_sandbox_filter(MAGMA_PROFILE_B) == 0)
+                execl("/proc/self/exe","nopenium-orbit","--worker",fd,index,a->app_path,(char *)NULL);
+            _exit(127);
+        }
+    }
+    close(ends[1]);
+    if (*pid < 0) {
+        close(ends[0]);
+        if (pixels>=0)
+            close(pixels);
+        return 0;
+    }
+    fds[0] = ends[0];
+    fds[1] = pixels;
+    return 1;
+}
 
 static int iterate(orbit_host *a,unsigned duration)
 {
@@ -421,5 +457,15 @@ int orbit_verify(orbit_host *a,const char *dir)
         CHECK(iterate(a,25));
     CHECK(a->jobs[4].life==ORBIT_OFF && group_test(a,4));
     printf("PASS Notes → Ev synchronized text and checkbox\n");
+    pid_t notes_worker=a->jobs[0].pid;
+    struct npi_message resized={.op=NPI_CONFIGURE,.id=a->id,.serial=a->serial+1,.a=800,.b=600};
+    CHECK(orbit_handle(a,&resized));
+    deadline=orbit_time()+3000;
+    while (loaded(a)<4 && orbit_time()<deadline)
+        CHECK(iterate(a,25));
+    CHECK(loaded(a)==4 && a->jobs[0].pid==notes_worker && a->jobs[0].surface==2 &&
+          a->jobs[0].width==384 && a->jobs[0].height==240);
+    CHECK((a->jobs[0].pixels[4*a->jobs[0].width+4]&0xffffff)==0x0b0c10);
+    puts("PASS Orbit Profile B Vulkan surface resized by SCM_RIGHTS");
     return 1;
 }

@@ -1,4 +1,12 @@
+#define _GNU_SOURCE
 #include "orbit.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include "nopenui/script.h"
 #include "utf8.h"
 
@@ -14,10 +22,32 @@ typedef struct {
     preview_canvas canvas;
     nui_script *script;
     nui_handle root,input,action,status,notes[3];
-    uint32_t serial,events;
+    uint32_t serial,events,width,height,surface,rendered_surface;
     uint64_t revision;
     int socket,type,installed;
+    void *shared;
+    uint32_t pending;
 } worker;
+
+#define ORBIT_VK_ARENA_ENV "NOPENIUM_WORKER_VK_ARENA_FD"
+
+/* Lavapipe uses one file as the backing for its private Vulkan allocator.
+ * The installed worker imports that file at startup. Other requests keep
+ * the kernel's ordinary behavior outside the worker and stay denied inside. */
+int memfd_create(const char *name,unsigned flags)
+{
+    const char *descriptor=getenv(ORBIT_VK_ARENA_ENV);
+    if (!descriptor)
+        return (int)syscall(SYS_memfd_create,name,flags);
+    if (flags==(MFD_CLOEXEC | MFD_ALLOW_SEALING) && !strcmp(name,"allocation fd")) {
+        char *end;
+        long fd=strtol(descriptor,&end,10);
+        if (end!=descriptor && !*end && fd>=3 && fd<=INT_MAX && orbit_worker_arena_valid((int)fd))
+            return fcntl((int)fd,F_DUPFD_CLOEXEC,3);
+    }
+    errno=EPERM;
+    return -1;
+}
 
 static nui_handle widget(worker *w,nui_kind kind,float x,float y,float width,float height,const char *text,
                          uint32_t typography,uint32_t tone)
@@ -157,7 +187,7 @@ static void input(worker *w,const struct npi_message *packet)
     switch (packet->op) {
     case ORBIT_NOTE_SNAPSHOT: notes_update(w,packet); return;
     case NPI_POINTER:
-        if (packet->c<NPI_MOVE || packet->c>NPI_UP || packet->a>=ORBIT_W || packet->b>=ORBIT_H)
+        if (packet->c<NPI_MOVE || packet->c>NPI_UP || packet->a>=w->width || packet->b>=w->height)
             return;
         event.action=packet->c==NPI_MOVE?NUI_POINTER_MOVE:packet->c==NPI_DOWN?NUI_POINTER_DOWN:NUI_POINTER_UP;
         event.x=(float)packet->a;
@@ -189,55 +219,143 @@ static void input(worker *w,const struct npi_message *packet)
 static int draw(worker *w)
 {
     uint64_t revision=nui_revision(w->ui);
-    if (w->serial && revision==w->revision)
+    if (w->pending || (w->serial && revision==w->revision && w->surface==w->rendered_surface))
         return 1;
     const void *pixels=NULL;
-    if (!canvas_draw_modern(&w->canvas,w->ui,ORBIT_W,ORBIT_H,1,1))
+    if (!canvas_draw_modern(&w->canvas,w->ui,w->width,w->height,1,1))
         return 0;
-    VkResult status=nui_vk_read_shapes_damage_v1(w->vk,ORBIT_W,ORBIT_H,w->canvas.shapes,w->canvas.shape_count,
+    VkResult status=nui_vk_read_shapes_damage_v1(w->vk,w->width,w->height,w->canvas.shapes,w->canvas.shape_count,
                                                VK_FALSE,&pixels,NULL);
     if (status==VK_ERROR_DEVICE_LOST) {
         nui_vk_destroy(w->vk);
         w->vk=NULL;
         if (nui_vk_create_offscreen(VK_TRUE,&w->vk)==VK_SUCCESS)
-            status=nui_vk_read_shapes_v1(w->vk,ORBIT_W,ORBIT_H,w->canvas.shapes,w->canvas.shape_count,&pixels);
+            status=nui_vk_read_shapes_v1(w->vk,w->width,w->height,w->canvas.shapes,w->canvas.shape_count,&pixels);
     }
-    if (status!=VK_SUCCESS)
+    if (status!=VK_SUCCESS) {
+        fprintf(stderr,"nopenium-orbit: worker %d Vulkan readback status=%d\n",w->type,status);
         return 0;
-    int frame=npi_frame_file(pixels,ORBIT_W,ORBIT_H);
-    if (frame<0)
+    }
+    if (w->serial == UINT32_MAX)
         return 0;
-    struct npi_message packet={.op=NPI_FRAME,.id=(uint32_t)w->type,.serial=++w->serial,.a=w->events};
+    memcpy(w->shared,pixels,(size_t)w->width*w->height*4);
+    struct npi_message packet={.op=NPI_FRAME,.id=(uint32_t)w->type,.serial=++w->serial,.a=w->events,.b=w->surface};
     uint32_t bytes=0;
     if (w->events)
         nui_get_text(w->ui,w->status,packet.text,sizeof(packet.text),&bytes);
-    int sent=npi_send(w->socket,&packet,frame);
-    close(frame);
+    int sent=npi_send(w->socket,&packet,-1);
+    w->pending = packet.serial;
     w->revision=revision;
+    w->rendered_surface=w->surface;
     return sent>0;
+}
+
+static unsigned cgroup_limit(const char *group,const char *limit)
+{
+    char path[128];
+    int length=snprintf(path,sizeof(path),"/sys/fs/cgroup%s/%s",group,limit);
+    if (length<0 || (size_t)length>=sizeof(path))
+        return 0;
+    FILE *file=fopen(path,"r");
+    if (!file)
+        return 0;
+    unsigned value=0;
+    if (fscanf(file,"%u",&value)!=1)
+        value=0;
+    fclose(file);
+    return value;
+}
+
+static void report_worker(void)
+{
+    char network[48]="", group[64]="";
+    ssize_t length=readlink("/proc/self/ns/net",network,sizeof(network)-1);
+    if (length>0)
+        network[length]=0;
+    FILE *file=fopen("/proc/self/cgroup","r");
+    if (file) {
+        if (fscanf(file,"0::%63s",group)!=1)
+            group[0]=0;
+        fclose(file);
+    }
+    fprintf(stderr,"SIPAHI-001 Orbit worker pid=%ld uid=%u gid=%u net=%s seccomp=%d cgroup=%s pids.max=%u memory.max=%u\n",
+            (long)getpid(),(unsigned)getuid(),(unsigned)getgid(),network,prctl(PR_GET_SECCOMP,0L,0L,0L,0L),
+            group,cgroup_limit(group,"pids.max"),cgroup_limit(group,"memory.max"));
+}
+
+static int map_surface(worker *w,const struct npi_message *packet,int fd)
+{
+    if (packet->op!=NPI_CONFIGURE || packet->id!=(uint32_t)w->type || !packet->serial ||
+        packet->serial!=w->surface+1 || !orbit_frame_valid(fd,1,packet->a,packet->b))
+        return 0;
+    void *map=mmap(NULL,(size_t)packet->a*packet->b*4,PROT_READ | PROT_WRITE,MAP_SHARED,fd,0);
+    if (map==MAP_FAILED)
+        return 0;
+    if (w->shared!=MAP_FAILED)
+        munmap(w->shared,(size_t)w->width*w->height*4);
+    w->shared=map;
+    w->width=packet->a;
+    w->height=packet->b;
+    w->surface=packet->serial;
+    return 1;
+}
+
+static int resize_surface(worker *w)
+{
+    float scale=(float)w->width/ORBIT_W;
+    canvas_scale(&w->canvas,w->ui,scale);
+    return nui_resize(w->ui,w->width,w->height,scale)==NUI_OK;
 }
 
 int orbit_worker(int socket,int type,const char *app_path)
 {
-    worker w={.socket=socket,.type=type};
+    worker w={.socket=socket,.type=type,.shared=MAP_FAILED};
+    struct npi_message setup;
+    int arena=-1;
+    int loaded=npi_receive(socket,&setup,&arena);
+    bool backing=loaded>0 && setup.op==NPI_CONFIGURE && setup.id==(uint32_t)type &&
+                 !setup.serial && !setup.a && !setup.b && orbit_worker_arena_valid(arena);
+    char descriptor[24];
+    snprintf(descriptor,sizeof(descriptor),"%d",arena);
+    backing=backing && setenv(ORBIT_VK_ARENA_ENV,descriptor,1)==0;
+    int buffer=-1;
+    loaded=backing?npi_receive(socket,&setup,&buffer):-1;
+    bool surface=loaded>0 && map_surface(&w,&setup,buffer);
+    if (buffer>=0)
+        close(buffer);
+    report_worker();
     const char *font=getenv("NOPENIUM_ORBIT_FONT");
     if (!font)
         font="/usr/share/nopenium/DejaVuSans.ttf";
-    int ok=canvas_open(&w.canvas,font) && tree(&w,app_path) &&
-           nui_vk_create_offscreen(VK_TRUE,&w.vk)==VK_SUCCESS && draw(&w);
+    bool initialized=surface && canvas_open(&w.canvas,font) && tree(&w,app_path) && resize_surface(&w);
+    VkResult status=initialized?nui_vk_create_offscreen(VK_TRUE,&w.vk):VK_ERROR_INITIALIZATION_FAILED;
+    if (status!=VK_SUCCESS)
+        fprintf(stderr,"nopenium-orbit: worker %d startup bitmap=%d ui=%d Vulkan=%d\n",
+                type,w.shared!=MAP_FAILED,initialized,status);
+    int ok=status==VK_SUCCESS && draw(&w);
     while (ok) {
         struct npi_message packet;
         int fd=-1, result=npi_receive(socket,&packet,&fd);
         if (fd>=0) {
+            ok=result>0 && map_surface(&w,&packet,fd) && resize_surface(&w);
             close(fd);
-            ok=0;
-            break;
+            if (ok)
+                ok=draw(&w);
+            continue;
         }
         if (result<=0 || packet.op==NPI_CLOSE) {
             ok=result>=0;
             break;
         }
-        input(&w,&packet);
+        if (packet.op == NPI_FRAME_DONE) {
+            if (!w.pending || packet.id != (uint32_t)type || packet.serial != w.pending) {
+                ok = 0;
+                break;
+            }
+            w.pending = 0;
+        } else {
+            input(&w,&packet);
+        }
         ok=draw(&w);
     }
     if (!ok)
@@ -246,6 +364,10 @@ int orbit_worker(int socket,int type,const char *app_path)
     nui_destroy(w.ui);
     canvas_close(&w.canvas);
     nui_vk_destroy(w.vk);
+    if (arena>=0)
+        close(arena);
+    if (w.shared != MAP_FAILED)
+        munmap(w.shared,(size_t)w.width*w.height*4);
     close(socket);
     return ok?0:1;
 }
