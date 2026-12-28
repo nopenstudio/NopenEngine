@@ -208,7 +208,7 @@ $(BUILD_DIR)/test-modern: tests/modern.c $(BUILD_DIR)/libnopenui.a
 
 ORBIT_SOURCES := $(addprefix examples/orbit/,main.c model.c painter.c home.c worker.c verify.c desktop.c)
 ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h home_icons.h cursor.inc launcher_icon.inc) \
-	$(abspath $(NOPEN_OS))/include/nopenos/orbit.h
+	$(addprefix $(abspath $(NOPEN_OS))/include/nopenos/,orbit.h orbit_admin.h sandbox.h)
 .PHONY: orbit test-orbit
 orbit: $(BUILD_DIR)/nopenium-orbit $(BUILD_DIR)/launch.app
 
@@ -219,7 +219,7 @@ $(BUILD_DIR)/nopenium-orbit: $(ORBIT_SOURCES) $(ORBIT_HEADERS) $(NPI_HEADER) $(N
 		$(ORBIT_SOURCES) examples/preview/canvas.c "$(NPI_LIB)" \
 		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
 		$(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) -L"$(dir $(RUNTIME_LIB))" -lnopen_runtime \
-		-Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
+		-Wl,--export-dynamic-symbol=memfd_create -Wl,-rpath,'$$ORIGIN/runtime/build:$$ORIGIN/../usr/lib' -lm -o "$@"
 
 test-orbit: orbit
 	mkdir -p "$(BUILD_DIR)/orbit-captures"

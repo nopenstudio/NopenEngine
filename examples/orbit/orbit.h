@@ -4,10 +4,11 @@
 #include "canvas.h"
 #include "nopenos/nopenium.h"
 #include "nopenos/orbit.h"
+#include "nopenos/orbit_admin.h"
 #include <stddef.h>
 
-#define ORBIT_W 512u
-#define ORBIT_H 320u
+#define ORBIT_W ORBIT_WORKER_WIDTH
+#define ORBIT_H ORBIT_WORKER_HEIGHT
 #define ORBIT_NOTES 24u
 #define ORBIT_NOTE_BYTES 160u
 enum { ORBIT_NOTE_APPEND=128, ORBIT_NOTE_SNAPSHOT, ORBIT_APP_LAUNCH };
@@ -16,7 +17,9 @@ typedef struct {
     pid_t pid;
     int socket, group, cpu;
     enum orbit_life life;
-    const uint32_t *pixels;
+    const uint32_t *pixels, *shared;
+    uint32_t *snapshot;
+    uint32_t worker_uid, frame_serial, surface, width, height;
     uint32_t events;
     char text[32];
     uint64_t deadline, ticks, rss, stats_at;
@@ -54,7 +57,7 @@ typedef struct {
     char note_input[ORBIT_NOTE_BYTES+1], search[96];
     unsigned history_count, history_index, critical, root_online;
     char history[6][96];
-    int socket,signal_fd,cgroup,run,drag,part,divider,input_part,super_from_content,ready_scene;
+    int socket,signal_fd,run,drag,part,divider,input_part,super_from_content,ready_scene;
     float mx,my,down_x,down_y;
     unsigned select_core;
     uint64_t due,frames,telemetry_due;
@@ -84,6 +87,7 @@ float orbit_task_top(const orbit_host *);
 void orbit_cursor_paint(orbit_host *);
 int orbit_handle(orbit_host *, const struct npi_message *);
 int orbit_worker(int socket,int type,const char *app_path);
+int orbit_verify_worker(orbit_host *, int slot, pid_t *, int fds[2]);
 int orbit_start(orbit_host *,int id);
 void orbit_reap(orbit_host *);
 int orbit_hold(orbit_host *,int id,int freeze);

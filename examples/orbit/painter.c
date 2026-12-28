@@ -293,9 +293,12 @@ static uint32_t texture(const orbit_host *a,const orbit_scene *s,float u,float v
     if (split)
         u=right?(u-screen)/(1-screen):u/screen;
     const orbit_process *job=&a->jobs[index];
-    unsigned x=(unsigned)fminf(ORBIT_W-1,fmaxf(0,u*ORBIT_W));
-    unsigned y=(unsigned)fminf(ORBIT_H-1,fmaxf(0,v*ORBIT_H));
-    uint32_t color=job->pixels?job->pixels[(size_t)y*ORBIT_W+x]:0xff14161d;
+    uint32_t color=0xff14161d;
+    if (job->pixels) {
+        unsigned x=(unsigned)fminf(job->width-1,fmaxf(0,u*job->width));
+        unsigned y=(unsigned)fminf(job->height-1,fmaxf(0,v*job->height));
+        color=job->pixels[(size_t)y*job->width+x];
+    }
     return job->life==ORBIT_FROZEN?blend_pixel(color,0xff7dd3fc,48):color;
 }
 

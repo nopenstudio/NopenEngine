@@ -39,71 +39,55 @@ uint64_t orbit_cpu_ns(void)
     return (uint64_t)clock.tv_sec * UINT64_C(1000000000) + (uint64_t)clock.tv_nsec;
 }
 
-static void group_name(char name[32],pid_t pid)
+static int worker_control(const orbit_process *process, unsigned command, unsigned value)
 {
-    snprintf(name,32,"orbit-%ld",(long)pid);
+    orbit_admin_reply reply;
+    return orbit_admin_call((orbit_admin_request){.op=command,.ticket=process->worker_uid,.action=value},&reply);
 }
 
-static int attach_group(int parent,pid_t pid)
+int orbit_start(orbit_host *a, int index)
 {
-    if (parent<0)
-        return -1;
-    char name[32], value[32];
-    group_name(name,pid);
-    if (mkdirat(parent,name,0700)<0)
-        return -1;
-    int group=openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    int member=group<0?-1:openat(group,"cgroup.procs",O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
-    int count=snprintf(value,sizeof(value),"%ld\n",(long)pid);
-    int ok=member>=0 && write(member,value,(size_t)count)==count;
-    if (member>=0)
-        close(member);
-    if (!ok) {
-        if (group>=0)
-            close(group);
-        unlinkat(parent,name,AT_REMOVEDIR);
-        return -1;
-    }
-    return group;
-}
-
-int orbit_start(orbit_host *a,int index)
-{
-    if (index<0 || index>=ORBIT_APPS)
+    _Static_assert((int)ORBIT_APPS == (int)ORBIT_WORKER_COUNT, "Magma worker catalog");
+    if (index < 0 || index >= ORBIT_APPS)
         return 0;
-    orbit_process *p=&a->jobs[index];
-    if (p->life!=ORBIT_OFF)
+    orbit_process *process = &a->jobs[index];
+    if (process->life != ORBIT_OFF)
         return 1;
-    int peers[2];
-    if (socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,peers)<0)
+    uint32_t *snapshot = malloc(JOB_BYTES);
+    if (!snapshot)
         return 0;
-    char socket_arg[16],type_arg[16];
-    snprintf(socket_arg,sizeof(socket_arg),"%d",peers[1]);
-    snprintf(type_arg,sizeof(type_arg),"%d",index);
-    pid_t owner=getpid();
-    pid_t pid=fork();
-    if (!pid) {
-        close(peers[0]);
-        sigset_t signals;
-        sigemptyset(&signals);
-        sigaddset(&signals, SIGTERM);
-        if (sigprocmask(SIG_UNBLOCK, &signals, NULL) == 0 && setsid()>0 && prctl(PR_SET_PDEATHSIG,SIGKILL)==0 && getppid()==owner && fcntl(peers[1],F_SETFD,0)==0)
-            execl("/proc/self/exe","nopenium-orbit","--worker",socket_arg,type_arg,a->app_path,(char *)NULL);
-        _exit(127);
-    }
-    close(peers[1]);
-    if (pid<0) {
-        close(peers[0]);
+    int fds[2];
+    orbit_admin_reply reply = {0};
+    pid_t pid;
+    if (a->socket >= 0) {
+        if (orbit_admin_launch((unsigned)index,&reply,fds) < 0) {
+            free(snapshot);
+            return 0;
+        }
+        pid = (pid_t)reply.action;
+    } else if (!orbit_verify_worker(a,index,&pid,fds)) {
+        free(snapshot);
         return 0;
     }
-    int flags=fcntl(peers[0],F_GETFL);
-    if (flags<0 || fcntl(peers[0],F_SETFL,flags|O_NONBLOCK)<0) {
-        close(peers[0]);
-        kill(pid,SIGKILL);
-        while (waitpid(pid,NULL,0)<0 && errno==EINTR) {}
+    int flags = fcntl(fds[0],F_GETFL);
+    const void *shared = MAP_FAILED;
+    if (flags >= 0 && fcntl(fds[0],F_SETFL,flags | O_NONBLOCK) == 0 && orbit_frame_valid(fds[1],0,ORBIT_W,ORBIT_H))
+        shared = mmap(NULL,JOB_BYTES,PROT_READ,MAP_SHARED,fds[1],0);
+    close(fds[1]);
+    if (shared == MAP_FAILED) {
+        close(fds[0]);
+        free(snapshot);
+        if (!reply.ticket) {
+            kill(pid,SIGKILL);
+            while (waitpid(pid,NULL,0) < 0 && errno == EINTR) {}
+        } else {
+            worker_control(&(orbit_process){.worker_uid=reply.ticket},ORBIT_WORKER_KILL,0);
+        }
         return 0;
     }
-    *p=(orbit_process){.pid=pid,.socket=peers[0],.group=attach_group(a->cgroup,pid),.cpu=-1,.life=ORBIT_LIVE};
+    *process = (orbit_process){.pid=pid,.socket=fds[0],.group=-1,.cpu=-1,.life=ORBIT_LIVE,
+                               .worker_uid=reply.ticket,.shared=shared,.snapshot=snapshot,
+                               .surface=1,.width=ORBIT_W,.height=ORBIT_H};
     orbit_open(&a->model,index);
     fprintf(stderr,"nopenium-orbit: child=%ld %s started\n",(long)pid,orbit_app_names[index]);
     return 1;
@@ -111,10 +95,47 @@ int orbit_start(orbit_host *a,int index)
 
 static void open_application(orbit_host *a,int id);
 
+static void resize_worker_surface(orbit_host *a,int index)
+{
+    orbit_process *p=&a->jobs[index];
+    uint32_t units=a->width*16/1024;
+    if (units>a->height*16/720)
+        units=a->height*16/720;
+    if (units>16)
+        units=16;
+    if (units<8)
+        units=8;
+    uint32_t width=ORBIT_W*units/16,height=ORBIT_H*units/16;
+    if (p->life!=ORBIT_LIVE || !p->pixels || (p->width==width && p->height==height))
+        return;
+    orbit_admin_reply reply={.action=p->surface+1};
+    int fd=-1;
+    int status=p->worker_uid ? orbit_admin_resize(p->worker_uid,width,height,&reply,&fd) :
+        orbit_worker_surface(p->socket,(unsigned)index,reply.action,width,height,&fd);
+    if (status<0) {
+        fprintf(stderr,"nopenium-orbit: child=%ld surface resize status=%d\n",(long)p->pid,status);
+        return;
+    }
+    const void *map=MAP_FAILED;
+    if (reply.action==p->surface+1 && orbit_frame_valid(fd,0,width,height))
+        map=mmap(NULL,(size_t)width*height*4,PROT_READ,MAP_SHARED,fd,0);
+    close(fd);
+    if (map==MAP_FAILED) {
+        orbit_stop(a,index);
+        return;
+    }
+    munmap((void *)p->shared,(size_t)p->width*p->height*4);
+    p->shared=map;
+    p->surface=reply.action;
+    p->width=width;
+    p->height=height;
+    p->pixels=NULL;
+}
+
 int orbit_receive_job(orbit_host *a,int index)
 {
     orbit_process *p=&a->jobs[index];
-    struct npi_message msg;
+    struct npi_message msg = {0};
     int fd=-1, received=npi_receive(p->socket,&msg,&fd);
     if (received<0 && (errno==EAGAIN || errno==EWOULDBLOCK))
         return 1;
@@ -126,33 +147,47 @@ int orbit_receive_job(orbit_host *a,int index)
         open_application(a,0);
         return 1;
     }
-    static const int want=F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL;
-    struct stat st;
-    int seals=fd<0?-1:fcntl(fd,F_GET_SEALS);
-    const void *image=MAP_FAILED;
-    if (received>0 && msg.op==NPI_FRAME && msg.id==(uint32_t)index && msg.serial>0 &&
-        seals>=0 && (seals&want)==want && fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_size==JOB_BYTES)
-        image=mmap(NULL,JOB_BYTES,PROT_READ,MAP_SHARED,fd,0);
-    if (fd>=0)
+    if (fd >= 0)
         close(fd);
-    if (image==MAP_FAILED) {
+    if (received <= 0 || fd >= 0 || msg.op != NPI_FRAME || msg.id != (uint32_t)index ||
+        !msg.serial || msg.serial != p->frame_serial + 1 || !msg.b || msg.b>p->surface ||
+        !p->shared || !p->snapshot) {
+        if (p->life != ORBIT_CLOSING)
+            fprintf(stderr,"nopenium-orbit: child=%ld frame channel receive=%d op=%u id=%u serial=%u fd=%d\n",
+                    (long)p->pid,received,msg.op,msg.id,msg.serial,fd);
         close(p->socket);
         p->socket=-1;
         orbit_stop(a,index);
         return 0;
     }
-    if (p->pixels)
-        munmap((void *)p->pixels,JOB_BYTES);
-    else {
-        fprintf(stderr,"nopenium-orbit: child=%ld %s immutable Vulkan surface ready\n",(long)p->pid,orbit_app_names[index]);
-        if (!index)
+    /* The writer owns only bounded pixel bytes. Copy once to a renderer-private
+       snapshot and acknowledge afterwards so normal writers can reuse the buffer. */
+    if (msg.b==p->surface)
+        memcpy(p->snapshot,p->shared,(size_t)p->width*p->height*4);
+    struct npi_message ack = {.op=NPI_FRAME_DONE,.id=msg.id,.serial=msg.serial};
+    if (npi_send(p->socket,&ack,-1) < 0) {
+        orbit_stop(a,index);
+        return 0;
+    }
+    p->frame_serial = msg.serial;
+    if (msg.b!=p->surface)
+        return 1;
+    if (!p->pixels) {
+        if (p->surface==1)
+            fprintf(stderr,"nopenium-orbit: child=%ld %s Vulkan surface ready (private snapshot)\n",
+                    (long)p->pid,orbit_app_names[index]);
+        else
+            fprintf(stderr,"nopenium-orbit: child=%ld %s Vulkan surface resized %ux%u generation=%u\n",
+                    (long)p->pid,orbit_app_names[index],p->width,p->height,p->surface);
+        if (!index && p->surface==1)
             orbit_notes_sync(a);
     }
-    p->pixels=image;
+    p->pixels = p->snapshot;
     p->events=msg.a;
     memcpy(p->text,msg.text,sizeof(p->text));
     p->text[sizeof(p->text)-1]=0;
     a->model.changed=1;
+    resize_worker_surface(a,index);
     return 1;
 }
 
@@ -161,14 +196,9 @@ static void release_job(orbit_host *a,int index)
     orbit_process *p=&a->jobs[index];
     if (p->socket>=0)
         close(p->socket);
-    if (p->pixels)
-        munmap((void *)p->pixels,JOB_BYTES);
-    if (p->group>=0) {
-        close(p->group);
-        char name[32];
-        group_name(name,p->pid);
-        unlinkat(a->cgroup,name,AT_REMOVEDIR);
-    }
+    if (p->shared)
+        munmap((void *)p->shared,(size_t)p->width*p->height*4);
+    free(p->snapshot);
     *p=(orbit_process){.socket=-1,.group=-1,.cpu=-1};
     orbit_remove(&a->model,index);
     a->drag=-1;
@@ -176,6 +206,8 @@ static void release_job(orbit_host *a,int index)
 
 static int signal_group(const orbit_process *p,int signal)
 {
+    if (p->worker_uid)
+        return worker_control(p,ORBIT_WORKER_KILL,0);
     if (p->pid<=1 || getpgid(p->pid)!=p->pid) {
         errno=ESRCH;
         return -1;
@@ -186,7 +218,14 @@ static int signal_group(const orbit_process *p,int signal)
 void orbit_reap(orbit_host *a)
 {
     for (int i=0;i<ORBIT_APPS;++i) {
-        pid_t pid=a->jobs[i].pid;
+        orbit_process *p = &a->jobs[i];
+        if (p->worker_uid) {
+            struct pollfd channel = {.fd=p->socket,.events=POLLIN};
+            if (p->socket < 0 || (poll(&channel,1,0) > 0 && (channel.revents & (POLLHUP | POLLERR))))
+                release_job(a,i);
+            continue;
+        }
+        pid_t pid=p->pid;
         siginfo_t event={0};
         /* Keep the process-group leader's PID allocated until all remaining
          * group members have been signalled. */
@@ -206,12 +245,15 @@ int orbit_hold(orbit_host *a,int index,int freeze)
     enum orbit_life expected=freeze?ORBIT_LIVE:ORBIT_FROZEN;
     if (p->life!=expected)
         return 0;
-    int result=magma_orbit_freeze(p->pid,p->group,freeze);
+    int result = p->worker_uid ? worker_control(p,freeze ? ORBIT_WORKER_FREEZE : ORBIT_WORKER_THAW,0)
+                              : magma_orbit_freeze(p->pid,p->group,freeze);
     if (result<0)
         return 0;
     if (result==MAGMA_FREEZE_SIGNAL)
         signal_group(p,freeze?SIGSTOP:SIGCONT);
     p->life=freeze?ORBIT_FROZEN:ORBIT_LIVE;
+    if (!freeze)
+        resize_worker_surface(a,index);
     fprintf(stderr,"nopenium-orbit: child=%ld %s %s\n",(long)p->pid,orbit_app_names[index],freeze?"frozen":"resumed");
     a->model.changed=1;
     return 1;
@@ -260,7 +302,10 @@ static void assign_cpu(orbit_host *a,int id,int box)
             if (cpus[i]==a->jobs[id].cpu)
                 next=(int)((i+1)%count);
     }
-    if (magma_orbit_limit(a->jobs[id].pid,cpus[next])==0)
+    orbit_process *p = &a->jobs[id];
+    int status = p->worker_uid ? worker_control(p,ORBIT_WORKER_AFFINITY,(unsigned)cpus[next])
+                              : magma_orbit_limit(p->pid,cpus[next]);
+    if (status == 0)
         a->jobs[id].cpu=cpus[next];
     else
         snprintf(a->response,sizeof(a->response),"Çekirdek atanamadı");
@@ -670,9 +715,13 @@ static void content_pointer(orbit_host *a,float x,float y,uint32_t action)
         float fraction=x/a->width;
         x=a->width*(a->input_part?(fraction-s->ratio)/(1-s->ratio):fraction/s->ratio);
     }
-    uint32_t px=(uint32_t)fminf(ORBIT_W-1,fmaxf(0,x/a->width*ORBIT_W));
-    uint32_t py=(uint32_t)fminf(ORBIT_H-1,fmaxf(0,y/a->height*ORBIT_H));
-    orbit_send_job(a,active_job(a),&(struct npi_message){.op=NPI_POINTER,.a=px,.b=py,.c=action});
+    int active=active_job(a);
+    if (active<0 || !a->jobs[active].pixels)
+        return;
+    uint32_t width=a->jobs[active].width,height=a->jobs[active].height;
+    uint32_t px=(uint32_t)fminf(width-1,fmaxf(0,x/a->width*width));
+    uint32_t py=(uint32_t)fminf(height-1,fmaxf(0,y/a->height*height));
+    orbit_send_job(a,active,&(struct npi_message){.op=NPI_POINTER,.a=px,.b=py,.c=action});
 }
 
 void orbit_pointer(orbit_host *a,float x,float y,uint32_t action)
@@ -724,6 +773,8 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         a->height=msg->b;
         a->pending=0;
         a->model.changed=1;
+        for (int i=0;i<ORBIT_APPS;++i)
+            resize_worker_surface(a,i);
         fprintf(stderr,"nopenium-orbit: surface=%u %ux%u\n",a->id,a->width,a->height);
         return 1;
     }
@@ -902,7 +953,7 @@ static int loop(orbit_host *a)
             watch[i+2]=(struct pollfd){.fd=p->socket,.events=POLLIN};
             if (p->life==ORBIT_CLOSING) {
                 if (now>=p->deadline) {
-                    if (signal_group(p,SIGKILL)<0) kill(p->pid,SIGKILL);
+                    if (signal_group(p,SIGKILL)<0 && !p->worker_uid) kill(p->pid,SIGKILL);
                     p->deadline=now+200;
                 }
                 if (!next || next>now+100)
@@ -962,9 +1013,11 @@ void orbit_destroy(orbit_host *a)
     } while (live && orbit_time()<end);
     for (int i=0;i<ORBIT_APPS;++i)
         if (a->jobs[i].pid>0) {
-            if (signal_group(&a->jobs[i],SIGKILL)<0)
-                kill(a->jobs[i].pid,SIGKILL);
-            while (waitpid(a->jobs[i].pid,NULL,0)<0 && errno==EINTR) {}
+            orbit_process *p = &a->jobs[i];
+            if (signal_group(p,SIGKILL)<0 && !p->worker_uid)
+                kill(p->pid,SIGKILL);
+            if (!p->worker_uid)
+                while (waitpid(p->pid,NULL,0)<0 && errno==EINTR) {}
             release_job(a,i);
         }
     nui_destroy(a->ui);
@@ -976,8 +1029,6 @@ void orbit_destroy(orbit_host *a)
         close(a->socket);
     if (a->signal_fd >= 0)
         close(a->signal_fd);
-    if (a->cgroup>=0)
-        close(a->cgroup);
 }
 
 static int integer(const char *text,int min,int max)
@@ -1008,7 +1059,7 @@ int main(int argc,char **argv)
         return 1;
     if (socket>=0)
         fcntl(socket,F_SETFD,FD_CLOEXEC);
-    orbit_host a={.socket=socket,.signal_fd=signal_fd,.run=1,.cgroup=-1,.drag=-1,.width=1280,.height=720,.mx=927,.my=379,
+    orbit_host a={.socket=socket,.signal_fd=signal_fd,.run=1,.drag=-1,.width=1280,.height=720,.mx=927,.my=379,
                   .app_path=verify?argv[3]:ASSETS "/launch.app",.task_expanded=-1};
     a.data_path = getenv("NOPENIUM_DATA_PATH");
     a.devtools = getenv("NOPENUI_DEVTOOLS") != NULL;
@@ -1019,9 +1070,6 @@ int main(int argc,char **argv)
     orbit_notes_load(&a);
     for (int i=0;i<ORBIT_APPS;++i)
         a.jobs[i]=(orbit_process){.socket=-1,.group=-1,.cpu=-1};
-    const char *path=getenv("NOPENIUM_ORBIT_CGROUP");
-    if (path && *path)
-        a.cgroup=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     const char *font=getenv("NOPENIUM_ORBIT_FONT");
     if (!font)
         font=ASSETS "/DejaVuSans.ttf";
@@ -1038,7 +1086,12 @@ int main(int argc,char **argv)
     int ok=vk==VK_SUCCESS;
     if (ok) {
         const VkPhysicalDeviceProperties *device=nui_vk_device(a.vk);
-        fprintf(stderr,"nopenium-orbit: uid=%u Vulkan=%s type=%u\n",(unsigned)geteuid(),device->deviceName,device->deviceType);
+        char network[48]="";
+        ssize_t length=readlink("/proc/self/ns/net",network,sizeof(network)-1);
+        if (length>0)
+            network[length]=0;
+        fprintf(stderr,"nopenium-orbit: uid=%u Vulkan=%s type=%u net=%s\n",
+                (unsigned)geteuid(),device->deviceName,device->deviceType,network);
         ok=verify?orbit_verify(&a,argv[2]):loop(&a);
     } else {
         fprintf(stderr,"nopenium-orbit: font/Vulkan initialization %d\n",vk);
