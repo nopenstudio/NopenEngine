@@ -5,6 +5,7 @@
 #include "nopenos/nopenium.h"
 #include "nopenos/orbit.h"
 #include "nopenos/orbit_admin.h"
+#include <stdbool.h>
 #include <stddef.h>
 
 #define ORBIT_W ORBIT_WORKER_WIDTH
@@ -50,6 +51,7 @@ typedef struct {
     int painted, cursor_x, cursor_y;
     nui_vk_damage_v1 gpu_damage;
     int damage_supported, has_previous, force_full, reference_full;
+    bool cursor_delegated;
     int menu, task_services, task_expanded, demo;
     unsigned note_count, note_scroll, note_sequence, note_pending, search_bytes;
     orbit_note notes[ORBIT_NOTES];

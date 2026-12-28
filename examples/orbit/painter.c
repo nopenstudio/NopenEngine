@@ -341,8 +341,25 @@ static void scene_images(orbit_host *a)
     project(a,a->model.selected);
 }
 
+static void orbit_brand_paint(orbit_host *a, uint32_t left, uint32_t top, uint32_t size)
+{
+    const struct npi_damage damage = a->compose_area;
+    uint32_t x1 = left + size < damage.x + damage.width ? left + size : damage.x + damage.width;
+    uint32_t y1 = top + size < damage.y + damage.height ? top + size : damage.y + damage.height;
+    for (uint32_t y = top > damage.y ? top : damage.y; y < y1; ++y)
+        for (uint32_t x = left > damage.x ? left : damage.x; x < x1; ++x) {
+            uint32_t sx = (x - left) * NOPENIUM_ICON_SIZE / size;
+            uint32_t sy = (y - top) * NOPENIUM_ICON_SIZE / size;
+            const unsigned char *pixel = launcher_icon + 3 * (sy * NOPENIUM_ICON_SIZE + sx);
+            a->image[(size_t)y * a->width + x] = (uint32_t)pixel[0] << 16 |
+                                               (uint32_t)pixel[1] << 8 | pixel[2];
+        }
+}
+
 void orbit_cursor_paint(orbit_host *a)
 {
+    if (a->cursor_delegated)
+        return;
     int ox=(int)a->mx,oy=(int)a->my;
     for (int y=0;y<34 && oy+y<(int)a->height;++y)
         for (int x=0;x<34 && ox+x<(int)a->width;++x) {
@@ -373,7 +390,7 @@ static void copy_ui(orbit_host *a,const uint32_t *pixels)
                             region.extent.width,region.extent.height};
     if (!a->painted || a->painted_mode!=mode || mode==ORBIT_DECK || mode==ORBIT_CONTENT) {
         area=(struct npi_damage){0,0,a->width,a->height};
-    } else {
+    } else if (!a->cursor_delegated) {
         area=npi_damage_join(area,cursor_area(a,a->cursor_x,a->cursor_y));
         area=npi_damage_join(area,cursor_area(a,(int)a->mx,(int)a->my));
     }
@@ -491,15 +508,12 @@ int orbit_canvas(orbit_host *a)
     }
     copy_ui(a,pixels);
     scene_images(a);
-    if (a->model.mode==ORBIT_DECK) {
-        for (unsigned y=0;y<32;++y)
-            for (unsigned x=0;x<32;++x) {
-                const unsigned char *pixel=launcher_icon+4*(y*32+x);
-                uint32_t *at=a->image+(size_t)(31+y)*a->width+36+x;
-                uint32_t rgb=(uint32_t)pixel[0]<<16|(uint32_t)pixel[1]<<8|pixel[2];
-                *at=blend_pixel(*at,rgb,pixel[3]);
-            }
-    }
+    if (a->model.mode == ORBIT_DECK)
+        orbit_brand_paint(a, 36, 31, 32);
+    else if (a->model.mode == ORBIT_COCKPIT ||
+             (a->model.mode == ORBIT_SHELL && a->model.resume == ORBIT_COCKPIT))
+        orbit_brand_paint(a, (uint32_t)lroundf(26 * scale),
+                          (uint32_t)lroundf(4 * scale), (uint32_t)lroundf(34 * scale));
     orbit_cursor_paint(a);
     a->painted=1;
     a->painted_mode=a->model.mode;
