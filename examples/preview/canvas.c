@@ -26,6 +26,17 @@ struct glyph_cache {
 
 typedef struct { float advance, left, top; uint32_t present, field; } msdf_glyph;
 struct msdf_atlas { msdf_glyph glyphs[2][MSDF_COLS * MSDF_COLS]; };
+enum { ICON_ATLAS_BASE = 208 };
+static const struct {
+    enum nui_icon icon;
+    unsigned char distance[MSDF_CELL * MSDF_CELL];
+} angular_icons[] = {
+#include "crimson_icons.inc"
+};
+
+_Static_assert(ICON_ATLAS_BASE + sizeof(angular_icons) / sizeof(*angular_icons) <= MSDF_COLS * MSDF_COLS,
+               "Crimson icons must fit the regular font atlas page");
+
 static const uint32_t extended_glyphs[] = {
     0x011e, 0x011f, 0x0130, 0x0131, 0x015e, 0x015f, 0x2013, 0x2014,
     0x2018, 0x2019, 0x2022, 0x2026, 0x2190, 0x2192, 0x2713
@@ -69,6 +80,21 @@ static int make_atlas(FT_Face face, struct msdf_atlas *atlas, uint32_t weight, u
     return 1;
 }
 
+static void bake_icons(unsigned char *pixels)
+{
+    for (unsigned i = 0; i < sizeof(angular_icons) / sizeof(*angular_icons); ++i) {
+        unsigned slot = ICON_ATLAS_BASE + i;
+        unsigned x0 = slot % MSDF_COLS * MSDF_CELL, y0 = slot / MSDF_COLS * MSDF_CELL;
+        for (unsigned y = 0; y < MSDF_CELL; ++y)
+            for (unsigned x = 0; x < MSDF_CELL; ++x) {
+                unsigned char sample = angular_icons[i].distance[y * MSDF_CELL + x];
+                unsigned char *pixel = pixels + 4 * ((y0 + y) * MSDF_SIDE + x0 + x);
+                pixel[0] = pixel[1] = pixel[2] = sample;
+                pixel[3] = 255;
+            }
+    }
+}
+
 VkResult canvas_msdf(preview_canvas *canvas, nui_vk *vk)
 {
     struct msdf_atlas *atlas = calloc(1, sizeof(*atlas));
@@ -83,6 +109,7 @@ VkResult canvas_msdf(preview_canvas *canvas, nui_vk *vk)
     VkResult status = VK_ERROR_INITIALIZATION_FAILED;
     if (make_atlas(canvas->face, atlas, 0, pixels) &&
         (rows == 1 || make_atlas(canvas->bold_face, atlas, 1, pixels + page))) {
+        bake_icons(pixels);
         canvas->font_pixels = canvas->bold_pixels = MSDF_EM;
         status = nui_vk_load_msdf(vk, MSDF_SIDE, MSDF_SIDE * rows, pixels);
     }
@@ -379,28 +406,35 @@ static void raster_bitmap(preview_canvas *canvas, const FT_Bitmap *bitmap, float
     }
 }
 
+static void paint_atlas_cell(preview_canvas *canvas, unsigned slot, nui_rect box, nui_rect clip,
+                             float range, uint32_t color)
+{
+    if (intersect(box, clip).width <= 0)
+        return;
+    uint32_t before = canvas->shape_count;
+    const float radii[] = {-7, range, 0, 0};
+    sdf(canvas, box, clip, radii, color, 0, 0, 0, 0, 0, 1);
+    if (canvas->shape_count == before)
+        return;
+    nui_vk_shape_v1 *shape = &canvas->shapes[before];
+    shape->radii[0] = -7;
+    const unsigned rows = MSDF_COLS * (canvas->bold_face ? 2 : 1);
+    shape->effect[0] = (float)(slot % MSDF_COLS) / MSDF_COLS;
+    shape->effect[1] = (float)(slot / MSDF_COLS) / rows;
+    shape->effect[2] = 1.f / MSDF_COLS;
+    shape->effect[3] = 1.f / rows;
+}
+
 static void paint_msdf(preview_canvas *canvas, const msdf_glyph *field, uint32_t codepoint, float origin,
                        float baseline, nui_rect clip, uint32_t color)
 {
     if (!field->field)
         return;
     float scale = (float)canvas->font_pixels / MSDF_EM;
-    float radii[] = {-7, MSDF_RANGE * scale, 0, 0};
     nui_rect box = {origin + field->left * scale, baseline - field->top * scale,
                     MSDF_CELL * scale, MSDF_CELL * scale};
-    if (intersect(box, clip).width <= 0)
-        return;
-    uint32_t before = canvas->shape_count, slot = msdf_slot(codepoint);
-    sdf(canvas, box, clip, radii, color, 0, 0, 0, 0, 0, 1);
-    if (canvas->shape_count == before)
-        return;
-    nui_vk_shape_v1 *shape = &canvas->shapes[before];
-    shape->radii[0] = -7;
-    shape->effect[0] = (float)(slot % MSDF_COLS) / MSDF_COLS;
-    const unsigned rows = MSDF_COLS * (canvas->bold_face ? 2 : 1);
-    shape->effect[1] = (float)(slot / MSDF_COLS + canvas->bold * MSDF_COLS) / rows;
-    shape->effect[2] = 1.f / MSDF_COLS;
-    shape->effect[3] = 1.f / rows;
+    paint_atlas_cell(canvas, msdf_slot(codepoint) + canvas->bold * MSDF_COLS * MSDF_COLS,
+                     box, clip, MSDF_RANGE * scale, color);
 }
 
 static void glyphs(preview_canvas *canvas, const char *text, uint32_t length,
@@ -460,6 +494,17 @@ static void paint_text(preview_canvas *canvas, const nui_paint_item_v2 *entry, n
         return;
     float padding = item->kind == NUI_TEXT ? 0 : (item->kind == NUI_BADGE ? 8 : 12) * canvas->scale;
     nui_rect text_box = {box.x + padding, box.y, fmaxf(0, box.width - 2 * padding), box.height};
+    if (modern && (modern->appearance.flags & NUI_TEXT_FIT) && item->kind != NUI_TEXTBOX && item->text_bytes) {
+        const uint32_t minimum = (uint32_t)ceilf(9 * canvas->scale);
+        float needed = width_pixels(canvas, item->text, item->text_bytes);
+        while (needed > text_box.width && canvas->font_pixels > minimum) {
+            const float fitted = floorf((float)canvas->font_pixels * text_box.width / needed);
+            float pixels = fmaxf(minimum, fminf(canvas->font_pixels - 1, fitted));
+            if (!set_font(canvas, pixels / canvas->scale))
+                return;
+            needed = width_pixels(canvas, item->text, item->text_bytes);
+        }
+    }
     clip = intersect(clip, text_box);
     FT_Size_Metrics metrics = canvas->face->size->metrics;
     float baseline = roundf(box.y + (box.height + (float)(metrics.ascender + metrics.descender) / 64.0f) / 2);
@@ -859,6 +904,19 @@ void canvas_icon(preview_canvas *canvas, nui_rect clip, enum nui_icon icon,
                  float x, float y, float size, uint32_t color)
 {
     const float s = canvas->scale;
+    if (canvas->atlas && canvas->modern) {
+        for (unsigned i = 0; i < sizeof(angular_icons) / sizeof(*angular_icons); ++i) {
+            if (angular_icons[i].icon != icon)
+                continue;
+            /* Leave space around the imported outline for the distance field. */
+            const float edge = size * s * MSDF_CELL / 33;
+            const float padding = (edge - size * s) * .5f;
+            const nui_rect box = {x * s - padding, y * s - padding, edge, edge};
+            paint_atlas_cell(canvas, ICON_ATLAS_BASE + i, box, to_pixels(clip, s),
+                             MSDF_RANGE * edge / MSDF_CELL, color);
+            return;
+        }
+    }
     struct icon_paint paint = {
         canvas, to_pixels(clip, s), x * s, y * s, size * s / 16, (icon == NUI_ICON_MARK ? 4 : 1.65f) * s, color
     };

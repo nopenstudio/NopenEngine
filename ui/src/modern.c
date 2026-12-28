@@ -27,7 +27,7 @@ nui_status nui_set_appearance(nui_context *ui, nui_handle handle, const nui_appe
         return NUI_INVALID_HANDLE;
     if (!style || style->version != NUI_MODERN_VERSION || style->tone > NUI_TONE_MUTED ||
         style->variant > NUI_DANGER || style->typography > NUI_LABEL || style->elevation > 3 ||
-        style->align > NUI_ALIGN_END || (style->flags & ~(2u * NUI_ACCENT_GRADIENT - 1u)) ||
+        style->align > NUI_ALIGN_END || (style->flags & ~(2u * NUI_TEXT_FIT - 1u)) ||
         !isfinite(style->shrink) || style->shrink < 0 || style->shrink > 16)
         return NUI_INVALID;
     for (unsigned corner = 0; corner < 4; ++corner)

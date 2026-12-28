@@ -92,6 +92,10 @@ ICON(icon_grid, {2,2},{2,2}, {-1,0},{8,2},{8,2}, {-1,0},{14,2},{14,2},
      {-1,0},{2,14},{2,14}, {-1,0},{8,14},{8,14}, {-1,0},{14,14},{14,14});
 ICON(icon_plus, {3,8},{13,8}, {-1,0}, {8,3},{8,13});
 ICON(icon_check, {3,8},{6,11},{13,4});
+ICON(icon_shield, {8,1},{14,3},{14,8},{13,11},{11,13},{8,15},{5,13},{3,11},{2,8},{2,3},{8,1},
+     {-1,0},{5,8},{7,10},{11,6});
+ICON(icon_lock, {3,7},{13,7},{13,15},{3,15},{3,7}, {-1,0},{5,7},{5,3},{7,1},{9,1},{11,3},{11,7},
+     {-1,0},{8,10},{8,12});
 
 
 void nui_icon_visit(enum nui_icon icon, nui_icon_segment segment, void *user)
@@ -102,7 +106,7 @@ void nui_icon_visit(enum nui_icon icon, nui_icon_segment segment, void *user)
         &icon_database, &icon_pulse, &icon_bolt, &icon_orbit, &icon_windows,
         &icon_android, &icon_terminal, &icon_focus, &icon_display, &icon_settings,
         &icon_mark, &icon_wifi, &icon_volume, &icon_bell, &icon_battery,
-        &icon_power, &icon_grid, &icon_plus, &icon_check
+        &icon_power, &icon_grid, &icon_plus, &icon_check, &icon_shield, &icon_lock
     };
     if (!segment || (unsigned)icon >= sizeof(paths) / sizeof(*paths))
         return;
