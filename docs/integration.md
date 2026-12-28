@@ -68,3 +68,13 @@ satır ve sütun yayılımını ayarlar. `Işıltı Ayarla` RGBA rengini ve DIP 
 0–1000 aralığında bir örnek ekler, `Parçacık Patlat` 250–450 ms süreli bir olay başlatır. Host olayı
 `nui_poll` ile çeker ve VM'yi UI çağrı yığınının dışında çalıştırır. `Olay Bekle` VM'ye o olayın türünü verir.
 Başarısız bir VM çalıştırmasında bekleyen değişiklikler uygulanmaz.
+
+## NE-UI-005c
+
+`nopenui/crimson.h` ortak paleti, kart ve düğme stillerini, durum rozetlerini ve renk bağımsız
+vektör ikon geometrisini sunar. `NUI_TEXT_BOLD` modern çizicide açılışta yüklenen ikinci yazı
+ağırlığını seçer. Normal ve kalın MSDF glifleri tek dokuda saklanır. Orbit derlemesi ve JPEG
+duvar kâğıdı çözümleme yolu libjpeg-turbo gerektirir.
+
+`nui_vk_load_wallpaper` sRGB duvar kâğıdını cihazda saklar. Arka plan örneği görünüm oranını koruyarak
+ekranı doldurur ve camın alt katmanında da kullanılır. Kısmi çizimde aynı doku örneklenir.

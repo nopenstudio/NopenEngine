@@ -531,24 +531,12 @@ void orbit_key(orbit_host *a,uint32_t key,uint32_t mods)
 
 static int dock_pointer(orbit_host *a,float x,float y)
 {
-    if (y<a->height-65 || y>a->height-21)
+    if (a->model.mode == ORBIT_CONTENT)
         return 0;
-    float width=orbit_dock_width(a), offset=x-(a->width-width)*.5f;
-    if (offset<0 || offset>=width) {
-        if (a->model.mode == ORBIT_COCKPIT) {
-            nui_rect launcher = orbit_home_launcher(a);
-            if (x >= launcher.x && x < launcher.x + launcher.width &&
-                y >= launcher.y && y < launcher.y + launcher.height) {
-                show_apps(a);
-                return 1;
-            }
-        }
-        return 0;
-    }
-    int section=(int)(offset*5/width);
+    const int section = orbit_dock_hit(a, x, y);
     switch (section) {
     case 0: switch_view(a,ORBIT_COCKPIT); break;
-    case 1: show_apps(a); break;
+    case 1: case 5: show_apps(a); break;
     case 2: case 3:
         a->model.realm=section==2?2:1;
         switch_view(a,ORBIT_REALM);
@@ -730,9 +718,7 @@ void orbit_pointer(orbit_host *a,float x,float y,uint32_t action)
         a->model.changed=1;
     a->mx=x;
     a->my=y;
-    float dock=orbit_dock_width(a);
-    if (a->model.mode!=ORBIT_CONTENT && action==NPI_DOWN && y>=a->height-65 && y<=a->height-21 &&
-        x>=(a->width-dock)*.5f && x<=(a->width+dock)*.5f)
+    if (a->model.mode!=ORBIT_CONTENT && action==NPI_DOWN && orbit_dock_hit(a,x,y)>=0)
         return;
     if (a->model.mode==ORBIT_CONTENT && a->model.count && a->model.depth==0) {
         content_pointer(a,x,y,action);
@@ -771,11 +757,13 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         a->serial=msg->serial;
         a->width=msg->a;
         a->height=msg->b;
+        a->dpi = msg->c == 1250 || msg->c == 1500 ? msg->c : 1000;
         a->pending=0;
         a->model.changed=1;
         for (int i=0;i<ORBIT_APPS;++i)
             resize_worker_surface(a,i);
-        fprintf(stderr,"nopenium-orbit: surface=%u %ux%u\n",a->id,a->width,a->height);
+        fprintf(stderr,"nopenium-orbit: surface=%u %ux%u scale=%u.%02u\n",
+                a->id,a->width,a->height,a->dpi/1000,(a->dpi%1000)/10);
         return 1;
     }
     if (!a->id || msg->id!=a->id || msg->serial!=a->serial)
@@ -1079,12 +1067,18 @@ int main(int argc,char **argv)
     orbit_home_sample(&a);
     a.telemetry_due=a.model.tick+1000;
     VkResult vk=VK_ERROR_INITIALIZATION_FAILED;
-    if (canvas_open(&a.canvas,font))
+    if (canvas_open(&a.canvas,font)) {
+        const char *bold = getenv("NOPENIUM_ORBIT_BOLD_FONT");
+        if (!bold)
+            bold = ASSETS "/DejaVuSans-Bold.ttf";
+        canvas_bold_font(&a.canvas, bold);
         vk=nui_vk_create_offscreen(VK_TRUE,&a.vk);
+    }
     if (vk == VK_SUCCESS)
         vk = canvas_msdf(&a.canvas, a.vk);
     int ok=vk==VK_SUCCESS;
     if (ok) {
+        orbit_wallpaper_load(&a);
         const VkPhysicalDeviceProperties *device=nui_vk_device(a.vk);
         char network[48]="";
         ssize_t length=readlink("/proc/self/ns/net",network,sizeof(network)-1);

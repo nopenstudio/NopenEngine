@@ -77,6 +77,10 @@ VkResult nui_vk_read_shapes_damage_v1(nui_vk *, uint32_t width, uint32_t height,
  * instance with radii[0] = -7 uses its effect as a normalized UV rectangle. */
 VkResult nui_vk_load_msdf(nui_vk *, uint32_t width, uint32_t height, const uint8_t *rgba);
 
+/* Upload an sRGB wallpaper once. Instances with radii[0] = -9 use effect
+ * as a normalized UV rectangle, allowing a centered aspect-fill crop. */
+VkResult nui_vk_load_wallpaper(nui_vk *, uint32_t width, uint32_t height, const uint8_t *rgba);
+
 /* Cache a 4:1 downsampled Kawase blur of a scene prefix. Glass instances
  * use radii[0] -6, radius in radii[1], frame width/height in effect.xy,
  * and tint with mix amount in top. The prefix must contain ordinary shapes. */

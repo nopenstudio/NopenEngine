@@ -7,24 +7,13 @@
 #include <string.h>
 #include <unistd.h>
 
-#define C_BG 0x0b0c10ffu
-#define C_CARD 0x14161dffu
-#define C_LINE 0x262a36ffu
-#define C_ACCENT 0xe51926ffu
-#define C_TEXT 0xf2f4f8ffu
-#define C_MUTED 0x8b93a6ffu
-#define C_ICE 0x7dd3fcffu
-
-const nui_tokens orbit_palette={
-    C_BG,C_CARD,0x191c25ff,C_CARD,C_ACCENT,C_ACCENT,C_ICE,C_TEXT,C_MUTED,C_LINE,C_TEXT
-};
 const char *const orbit_app_names[]={"Not Defteri","NopenApps","Görevler","Donanım","Oturum"};
 
 nui_handle orbit_base(nui_context **ui)
 {
     nui_handle root;
     if (nui_create(NUI_ABI_VERSION,ui)!=NUI_OK ||
-        nui_set_tokens(*ui,&orbit_palette)!=NUI_OK ||
+        nui_set_tokens(*ui,nui_crimson_tokens())!=NUI_OK ||
         nui_node_create(*ui,NUI_PANEL,&root)!=NUI_OK || nui_set_root(*ui,root)!=NUI_OK ||
         nui_set_appearance(*ui,root,&(nui_appearance){.version=1,.tone=NUI_TONE_CANVAS})!=NUI_OK)
         return 0;
@@ -56,28 +45,14 @@ static void label(nui_context *u,nui_handle r,float x,float y,float w,float h,co
     orbit_item(u,r,NUI_TEXT,(nui_rect){x,y,w,h},s,role,tone);
 }
 
-float orbit_dock_width(const orbit_host *a)
+float orbit_ui_scale(const orbit_host *a)
 {
-    return fminf(660,a->width-132);
+    return a->model.mode == ORBIT_COCKPIT && a->dpi ? a->dpi / 1000.f : 1;
 }
 
 float orbit_task_top(const orbit_host *a)
 {
     return a->height>=600?287:240;
-}
-
-static void dock(orbit_host *a,nui_context *u,nui_handle root)
-{
-    static const char *const choices[]={"Ev","Nopenium","Windows","Android","Üs"};
-    float width=orbit_dock_width(a), y=a->height-65, left=(a->width-width)/2, cell=width/5;
-    unsigned selected=a->model.mode==ORBIT_REALM?(a->model.realm==2?2u:3u):
-                      a->model.mode==ORBIT_SHELL?4u:a->model.mode==ORBIT_COCKPIT?0u:1u;
-    for (unsigned i=0;i<5;++i) {
-        float x=left+i*cell, inset=i==1?21:i==2?24:i==3?25:42;
-        label(u,root,x+inset,y,cell-inset,37,choices[i],NUI_BODY,selected==i?NUI_TONE_AUTO:NUI_TONE_MUTED);
-        if (selected==i)
-            rect(u,root,x+16,y+37,cell-32,3,NUI_TONE_ACCENT);
-    }
 }
 
 static void application_menu(orbit_host *a,nui_context *u,nui_handle root)
@@ -431,11 +406,12 @@ int orbit_canvas(orbit_host *a)
         return 0;
     nui_context *ui = a->ui;
     nui_handle root = a->root;
-    if (!root || nui_resize(ui,a->width,a->height,1)!=NUI_OK) {
+    const float scale = orbit_ui_scale(a);
+    if (!root || nui_resize(ui,a->width,a->height,scale)!=NUI_OK) {
         return 0;
     }
-    canvas_scale(&a->canvas,ui,1);
-    nui_set_tokens(ui, &orbit_palette);
+    canvas_scale(&a->canvas,ui,scale);
+    nui_set_tokens(ui, nui_crimson_tokens());
     a->canvas.glass_panel = a->canvas.backdrop_end = a->canvas.wave_panel = 0;
     float x=a->width-182;
     if (a->model.mode!=ORBIT_CONTENT && a->model.mode!=ORBIT_COCKPIT) {
@@ -443,7 +419,6 @@ int orbit_canvas(orbit_host *a)
             rect(ui,root,x,23,153,35,NUI_TONE_CARD);
             label(ui,root,x+13,24,141,34,"Boşta · 0 FPS",NUI_LABEL,NUI_TONE_MUTED);
         }
-        dock(a,ui,root);
     }
     switch (a->model.mode) {
     case ORBIT_COCKPIT: orbit_home(a,ui,root); break;
@@ -465,7 +440,7 @@ int orbit_canvas(orbit_host *a)
         break;
     case ORBIT_TASKS: task_manager(a,ui,root); break;
     case ORBIT_SHELL: {
-        nui_tokens overlay=orbit_palette;
+        nui_tokens overlay=*nui_crimson_tokens();
         overlay.surface=0x14161de8;
         nui_set_tokens(ui,&overlay);
         if (a->model.resume==ORBIT_COCKPIT)
@@ -486,6 +461,8 @@ int orbit_canvas(orbit_host *a)
     }
     default: break;
     }
+    if (a->model.mode != ORBIT_CONTENT)
+        orbit_dock(a, ui, root);
     uint64_t start = orbit_cpu_ns();
     nui_rect bounds;
     if (nui_bounds(ui, root, &bounds) != NUI_OK)
@@ -495,6 +472,8 @@ int orbit_canvas(orbit_host *a)
         return 0;
     if (a->model.mode == ORBIT_COCKPIT)
         orbit_home_effects(a);
+    if (a->model.mode != ORBIT_CONTENT)
+        orbit_dock_icons(a);
     const void *pixels = NULL;
     if (a->canvas.failed)
         return 0;

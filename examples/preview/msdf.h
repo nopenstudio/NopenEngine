@@ -100,12 +100,13 @@ static void outline_pixel(const glyph_outline *outline, float x, float y, unsign
         outline_point a = segment.a, b = segment.b;
         float dx = b.x - a.x, dy = b.y - a.y;
         float px = x - a.x, py = y - a.y;
-        float f = fminf(1, fmaxf(0, (px * dx + py * dy) / (dx * dx + dy * dy)));
+        float f = (px * dx + py * dy) / (dx * dx + dy * dy);
+        f = f < 0 ? 0 : f > 1 ? 1 : f;
         float ex = px - f * dx, ey = py - f * dy;
         float distance = ex * ex + ey * ey;
         for (unsigned component = 0; component < 3; ++component)
-            if (segment.color & (1u << component))
-                channel[component] = fminf(channel[component], distance);
+            if ((segment.color & (1u << component)) && distance < channel[component])
+                channel[component] = distance;
         if ((a.y <= y && y < b.y) || (b.y <= y && y < a.y))
             if (px < dx * py / dy)
                 winding += dy > 0 ? 1 : -1;
