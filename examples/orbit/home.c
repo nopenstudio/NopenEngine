@@ -481,7 +481,6 @@ static void icons(orbit_host *a, nui_rect screen)
     const enum nui_icon status[] = {NUI_ICON_WIFI, NUI_ICON_VOLUME, NUI_ICON_BELL,
                                    NUI_ICON_BATTERY, NUI_ICON_POWER};
     const int right[] = {276, 232, 188, 143, 40};
-    canvas_icon(c, screen, NUI_ICON_MARK, 29, 7, 27, RED);
     for (unsigned i = 0; i < sizeof(status) / sizeof(*status); ++i)
         canvas_icon(c, screen, status[i], w - right[i], 11, 20, INK);
     const enum nui_icon nav[] = {NUI_ICON_HOME, NUI_ICON_SYNC, NUI_ICON_DOCUMENT, NUI_ICON_PHOTO,

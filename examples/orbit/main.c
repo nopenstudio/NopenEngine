@@ -714,8 +714,9 @@ static void content_pointer(orbit_host *a,float x,float y,uint32_t action)
 
 void orbit_pointer(orbit_host *a,float x,float y,uint32_t action)
 {
-    if (a->mx!=x || a->my!=y || action!=NPI_MOVE)
-        a->model.changed=1;
+    if (action != NPI_MOVE || ((!a->cursor_delegated || a->model.mode == ORBIT_DECK) &&
+                               (a->mx != x || a->my != y)))
+        a->model.changed = 1;
     a->mx=x;
     a->my=y;
     if (a->model.mode!=ORBIT_CONTENT && action==NPI_DOWN && orbit_dock_hit(a,x,y)>=0)
@@ -758,6 +759,14 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         a->width=msg->a;
         a->height=msg->b;
         a->dpi = msg->c == 1250 || msg->c == 1500 ? msg->c : 1000;
+#ifdef NPI_CURSOR_FEATURE
+        a->cursor_delegated = a->socket >= 0 &&
+            !memcmp(msg->text + sizeof("damage-v1"), NPI_CURSOR_FEATURE, sizeof(NPI_CURSOR_FEATURE));
+        if (a->cursor_delegated && npi_send(a->socket, &(struct npi_message){
+                .op = NPI_CURSOR_DELEGATE, .id = a->id, .serial = a->serial
+            }, -1) < 0)
+            return 0;
+#endif
         a->pending=0;
         a->model.changed=1;
         for (int i=0;i<ORBIT_APPS;++i)
