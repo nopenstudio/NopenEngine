@@ -261,9 +261,9 @@ int orbit_verify(orbit_host *a,const char *dir)
     printf("IDLE shimmer ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
            (unsigned long long)(a->frames - baseline));
     orbit_key(a, NPI_ESCAPE, 0);
-    nui_rect dock = orbit_dock_bounds(a);
-    float cell=dock.width/5, left=dock.x, dock_y=dock.y + 29;
-    CHECK(mouse(a,left+3.5f*cell,dock_y) && a->model.mode==ORBIT_REALM && a->model.realm==1);
+    nui_rect android = orbit_dock_item(a, 3);
+    float dock_y = android.y + android.height * .5f;
+    CHECK(mouse(a,android.x+android.width*.5f,dock_y) && a->model.mode==ORBIT_REALM && a->model.realm==1);
     CHECK(orbit_realms[1].start(NULL)==-ENOTSUP && orbit_realms[2].status(NULL)==ORBIT_OFF);
     CHECK(capture(a,dir,"realm"));
     orbit_key(a,NPI_ESCAPE,0);
@@ -441,7 +441,7 @@ int orbit_verify(orbit_host *a,const char *dir)
     printf("PASS NopenScript Runtime events=%u, Turkish input=%s\n",a->jobs[0].events,a->jobs[0].text);
     CHECK(a->note_count==1 && !strcmp(a->notes[0].text,"İğüş ÇÖ"));
     orbit_key(a,NPI_ESCAPE,0);
-    CHECK(mouse(a,left+.5f*cell,dock_y) && a->model.mode==ORBIT_COCKPIT);
+    CHECK(mouse(a,orbit_dock_item(a, 0).x+34,dock_y) && a->model.mode==ORBIT_COCKPIT);
     nui_rect list=orbit_home_list(a);
     CHECK(mouse(a,list.x+29,list.y+93) && a->notes[0].done);
     CHECK(a->burst.duration == 350 && capture(a,dir,"home-particles"));

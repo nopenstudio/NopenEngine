@@ -37,7 +37,7 @@ typedef struct {
     uint32_t home_entry_bytes, devtools, focus_mode;
     uint32_t home_room, home_files;
     char home_file[12][128];
-    char home_entry[ORBIT_NOTE_BYTES + 1], clock_label[64];
+    char home_entry[ORBIT_NOTE_BYTES + 1], clock_label[8], date_label[40], weekday_label[16];
     int home_editing;
     uint64_t frame_time, shimmer_started;
     uint32_t shimmer_duration;
@@ -76,6 +76,7 @@ nui_handle orbit_base(nui_context **);
 int orbit_canvas(orbit_host *);
 float orbit_ui_scale(const orbit_host *);
 nui_rect orbit_dock_bounds(const orbit_host *);
+nui_rect orbit_dock_item(const orbit_host *, unsigned index);
 int orbit_dock_hit(const orbit_host *, float x, float y);
 void orbit_dock(orbit_host *, nui_context *, nui_handle);
 void orbit_dock_icons(orbit_host *);

@@ -124,7 +124,7 @@ $(BUILD_DIR)/libnopenui_vulkan.a: $(BUILD_DIR)/vulkan.o
 
 vulkan: $(BUILD_DIR)/libnopenui_vulkan.a
 
-$(BUILD_DIR)/nopenium-preview: examples/preview/main.c examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h \
+$(BUILD_DIR)/nopenium-preview: examples/preview/main.c examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc \
 		ui/src/utf8.h ui/include/nopenui/vulkan.h ui/include/nopenui/ui.h ui/include/nopenui/script.h \
 		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
 	$(COMPILE) $(VULKAN_CFLAGS) $(PREVIEW_CFLAGS) -Iui/src examples/preview/main.c examples/preview/canvas.c \
@@ -149,7 +149,7 @@ FT_LIBS = $(shell $(PKG_CONFIG) --libs freetype2)
 .PHONY: native
 native: $(BUILD_DIR)/nopenium-desktop $(BUILD_DIR)/theme.app $(BUILD_DIR)/launch.app
 
-$(BUILD_DIR)/nopenium-desktop: examples/nopenium/desktop.c examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h \
+$(BUILD_DIR)/nopenium-desktop: examples/nopenium/desktop.c examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc \
 		$(NPI_HEADER) $(NPI_LIB) $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
 		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
 	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
@@ -173,7 +173,7 @@ $(BUILD_DIR)/show-%.app: examples/showcase/%.ns $(COMPILER_DLL) $(MANIFEST)
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" -o "$@" $(NATIVE_IMPORTS)
 
 $(BUILD_DIR)/nopenium-showcase: examples/showcase/main.c examples/showcase/view.c examples/showcase/view.h \
-		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
+		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
 		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
 	$(COMPILE) $(VULKAN_CFLAGS) $(PREVIEW_CFLAGS) -Iui/src -Iexamples/preview \
 		examples/showcase/main.c examples/showcase/view.c examples/preview/canvas.c \
@@ -191,7 +191,7 @@ verify-showcase: showcase
 native-showcase: native $(BUILD_DIR)/nopenium-showcase-npi $(SHOWCASE_APPS)
 
 $(BUILD_DIR)/nopenium-showcase-npi: examples/showcase/native.c examples/showcase/view.c examples/showcase/view.h \
-		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
+		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \
 		$(NPI_HEADER) $(NPI_LIB) $(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
 	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
 		examples/showcase/native.c examples/showcase/view.c examples/preview/canvas.c "$(NPI_LIB)" \
@@ -213,7 +213,7 @@ ORBIT_HEADERS := $(addprefix examples/orbit/,model.h orbit.h cursor.inc launcher
 orbit: $(BUILD_DIR)/nopenium-orbit $(BUILD_DIR)/launch.app
 
 $(BUILD_DIR)/nopenium-orbit: $(ORBIT_SOURCES) $(ORBIT_HEADERS) $(NPI_HEADER) $(NPI_LIB) \
-		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h $(CORE_HEADERS) \
+		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc $(CORE_HEADERS) \
 		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
 	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) $(shell $(PKG_CONFIG) --cflags libjpeg) -Iui/src -Iexamples/preview -I"$(abspath $(NOPEN_OS))/include" \
 		$(ORBIT_SOURCES) examples/preview/canvas.c "$(NPI_LIB)" \
