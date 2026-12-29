@@ -1,0 +1,33 @@
+kat "arayüz".
+
+Dosya Gezgini Şablonu oluştur Dosyalar: {
+    Aydınlık Tema >> tema.
+    Yan Menü oluştur Klasörler: {
+        Rozet oluştur Belgeler: { "Belgeler" >> metin. "klasör" >> ikon. Birincil >> rol. }
+        Metin oluştur Resimler: { "Resimler" >> metin. }
+    }
+    Üst Çubuk oluştur Yol Çubuğu: {
+        Metin oluştur Yol: { "Ev / Belgeler" >> metin. }
+        Metin Girişi oluştur Arama: { "Dosya ara" >> yer tutucu. }
+    }
+    Kaydırılabilir Liste oluştur Son Dosyalar: {
+        128 >> yükselt.
+        İçerik: ["Toplantı notları", "Tasarım", "Bütçe", "Çizimler", "Fotoğraflar", "Taslaklar", "Arşiv"].
+    }
+    İlerleme Çubuğu oluştur Alan Kullanımı: { 640 >> değer. }
+    Form Kartı Şablonu oluştur Dosya Formu: {
+        106 >> yükselt.
+        Metin oluştur Dosya Etiketi: { "Dosya adı" >> metin. }
+        Metin Girişi oluştur Dosya Adı: {
+            "Yeni dosyanın adı" >> yer tutucu.
+            Fiil oluştur değiş: { "Dosya adı düzenlendi" >> bu'daki yer tutucu. }
+        }
+    }
+    Düğme oluştur Yenileme: {
+        "Dosyaları yenile" >> metin. "klasör" >> ikon.
+        Fiil oluştur tıkla: { "Yenileme Bildirimi" >> alanı aç. }
+    }
+    Bildirim oluştur Yenileme Bildirimi: {
+        "Dosyalar güncellendi" >> metin. "onay" >> ikon. Başarı >> rol.
+    }
+}

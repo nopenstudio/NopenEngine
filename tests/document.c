@@ -2,11 +2,26 @@
 #include "canvas.h"
 #include "internal.h"
 #include "nopenui/document.h"
+#include "nopenui/icon.h"
 
 #include <stdio.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef NUI_TEST_ALLOC
+/* glibc measurement process. Sanitizers use their own allocation interceptors. */
+extern void *__libc_malloc(size_t);
+extern void *__libc_calloc(size_t, size_t);
+extern void *__libc_realloc(void *, size_t);
+extern void __libc_free(void *);
+static _Thread_local unsigned *tracked;
+void *malloc(size_t n) { if (tracked) tracked[0]++; return __libc_malloc(n); }
+void *calloc(size_t n, size_t size) { if (tracked) tracked[0]++; return __libc_calloc(n, size); }
+void *realloc(void *p, size_t n) { if (tracked) tracked[0]++; return __libc_realloc(p, n); }
+void free(void *p) { if (tracked && p) tracked[1]++; __libc_free(p); }
+#endif
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #expr); exit(1); } } while (0)
 
@@ -70,9 +85,185 @@ static void render(preview_canvas *canvas, nui_vk *renderer, nui_context *ui)
     CHECK(pixels && nui_vk_draw_calls(renderer) > 0);
 }
 
+static const void *snapshot(preview_canvas *canvas, nui_vk *renderer, nui_context *ui, nui_vk_damage_v1 *damage)
+{
+    const void *pixels;
+#ifdef NUI_TEST_ALLOC
+    unsigned counts[2] = {0};
+    tracked = counts;
+#endif
+    CHECK(canvas_draw_modern(canvas, ui, 800, 500, 1, 1));
+#ifdef NUI_TEST_ALLOC
+    tracked = NULL;
+    CHECK(!counts[0] && !counts[1]);
+#endif
+    CHECK(nui_vk_read_shapes_damage_v1(renderer, 800, 500, canvas->shapes, canvas->shape_count,
+                                      VK_FALSE, &pixels, damage) == VK_SUCCESS);
+    return pixels;
+}
+
+static void save_frame(const void *pixels, const char *filename)
+{
+    const char *directory = getenv("NUI_TEST_SCREENSHOTS");
+    if (!directory) return;
+    char path[4096];
+    CHECK(snprintf(path, sizeof(path), "%s/%s.ppm", directory, filename) < (int)sizeof(path));
+    FILE *file = fopen(path, "wb");
+    CHECK(file);
+    fprintf(file, "P6\n800 500\n255\n");
+    for (uint32_t i = 0; i < 800 * 500; i++) {
+        const uint8_t *bgra = (const uint8_t *)pixels + i * 4;
+        const uint8_t rgb[] = {bgra[2], bgra[1], bgra[0]};
+        CHECK(fwrite(rgb, 1, sizeof(rgb), file) == sizeof(rgb));
+    }
+    CHECK(fclose(file) == 0);
+}
+
+static uint32_t pump_counted(nui_document *document, uint64_t now)
+{
+#ifdef NUI_TEST_ALLOC
+    unsigned counts[2] = {0};
+    tracked = counts;
+#endif
+    uint32_t active = nui_document_animate(document, now);
+#ifdef NUI_TEST_ALLOC
+    tracked = NULL;
+    CHECK(!counts[0] && !counts[1]);
+#endif
+    return active;
+}
+
+static void settle(nui_document *document, uint64_t base)
+{
+    bool active = false;
+    for (uint32_t t = 0; t <= 1000; t += 50) active = pump_counted(document, base + t) != 0;
+    CHECK(!active);
+}
+
+static void idle(nui_document *document, uint64_t now)
+{
+    nui_context *ui = nui_document_ui(document);
+    uint64_t revision = nui_revision(ui);
+    for (unsigned i = 1; i <= 8; i++)
+        CHECK(!pump_counted(document, now + i * 33) && nui_revision(ui) == revision);
+}
+
+static void test_templates(char **argv, preview_canvas *canvas, nui_vk *renderer)
+{
+    nui_document *settings = open_document(argv[4], argv[1], canvas);
+    nui_context *ui = nui_document_ui(settings);
+    nui_handle toggle = by_label(ui, "Gece Kipi"), slider = by_label(ui, "Parlaklık"),
+               select = by_label(ui, "Ölçek"), open = by_label(ui, "Önizleme"),
+               modal = by_label(ui, "Tema Örneği"), fade = by_label(ui, "Açıklama");
+    float value;
+    CHECK(nui_get_value(ui, toggle, &value) == NUI_OK && value == 1);
+    CHECK(nui_get_value(ui, slider, &value) == NUI_OK && value > .64f && value < .66f);
+    CHECK(nui_read_icon_v1(ui, by_label(ui, "Ayar Simgesi")) == nui_icon_find_v1("settings"));
+    click(settings, toggle);
+    CHECK(nui_get_value(ui, toggle, &value) == NUI_OK && value == 0);
+    click(settings, slider);
+    CHECK(nui_get_value(ui, slider, &value) == NUI_OK && value == .5f);
+    text_is(ui, select, "%125");
+    click(settings, select);
+    nui_handle option = nui_focused(ui);
+    CHECK(option && option != select);
+    text_is(ui, option, "%100");
+    click(settings, option);
+    text_is(ui, select, "%100");
+    settle(settings, 10000);
+    nui_vk_damage_v1 damage;
+    const void *pixels = snapshot(canvas, renderer, ui, &damage);
+    save_frame(pixels, "ayarlar");
+    uint8_t *before = malloc(800 * 500 * 4);
+    CHECK(before);
+    click(settings, open);
+    CHECK(pump_counted(settings, 12000));
+    CHECK(nui_opacity(ui, modal) == 0 && nui_opacity(ui, fade) == 0);
+    pixels = snapshot(canvas, renderer, ui, &damage);
+    memcpy(before, pixels, 800 * 500 * 4);
+    CHECK(pump_counted(settings, 12072));
+    CHECK(nui_opacity(ui, modal) > 0 && nui_opacity(ui, modal) < 1);
+    CHECK(nui_opacity(ui, fade) > 0 && nui_opacity(ui, fade) < nui_opacity(ui, modal));
+    pixels = snapshot(canvas, renderer, ui, &damage);
+    CHECK(memcmp(before, pixels, 800 * 500 * 4) && damage.loaded);
+    memcpy(before, pixels, 800 * 500 * 4);
+    save_frame(pixels, "ayarlar-hareket");
+    CHECK(nui_vk_read_shapes_v1(renderer, 800, 500, canvas->shapes, canvas->shape_count, &pixels) == VK_SUCCESS);
+    CHECK(!memcmp(before, pixels, 800 * 500 * 4));
+    settle(settings, 12100);
+    CHECK(nui_opacity(ui, modal) == 1 && nui_opacity(ui, fade) == 1);
+    pixels = snapshot(canvas, renderer, ui, &damage);
+    CHECK(memcmp(before, pixels, 800 * 500 * 4));
+    save_frame(pixels, "ayarlar-modal");
+    click(settings, by_label(ui, "Kapatma Düğmesi"));
+    CHECK(nui_focused(ui) == open);
+    settle(settings, 13200);
+    snapshot(canvas, renderer, ui, &damage);
+    idle(settings, 14200);
+    snapshot(canvas, renderer, ui, &damage);
+    CHECK(!damage.rect.extent.width && !nui_vk_draw_calls(renderer));
+    free(before);
+    nui_handle confirmation = by_label(ui, "Ayar Onayı");
+    uint32_t confirmation_slot = nui_slot(ui, confirmation), modal_slot = nui_slot(ui, modal);
+    click(settings, by_label(ui, "Değişiklikler"));
+    CHECK(!(ui->nodes[confirmation_slot].modern.flags & NUI_HIDDEN));
+    settle(settings, 14500);
+    click(settings, by_label(ui, "İptal"));
+    CHECK((ui->nodes[confirmation_slot].modern.flags & NUI_HIDDEN) &&
+          (ui->nodes[modal_slot].modern.flags & NUI_HIDDEN));
+    click(settings, by_label(ui, "Değişiklikler"));
+    settle(settings, 15600);
+    click(settings, by_label(ui, "Onayla"));
+    CHECK((ui->nodes[confirmation_slot].modern.flags & NUI_HIDDEN) &&
+          !(ui->nodes[modal_slot].modern.flags & NUI_HIDDEN));
+    nui_document_close(settings);
+    puts("PASS Onay Kutusu Diyaloğu: Onayla and İptal hooks");
+    puts("PASS Ayarlar: Anahtar, Kaydırıcı, Seçim Kutusu, İkon, Modal Pencere, focus restored");
+    puts("PASS Kayma & Belirme: different pixels, LOAD_OP_LOAD pixel_diff=0, idle frames=0");
+#ifdef NUI_TEST_ALLOC
+    puts("PASS hot document frames alloc_count=0 free_count=0");
+#endif
+
+    nui_document *files = open_document(argv[5], argv[1], canvas);
+    ui = nui_document_ui(files);
+    nui_handle search = by_label(ui, "Arama"), list = by_label(ui, "Son Dosyalar"),
+               progress = by_label(ui, "Alan Kullanımı"), toast = by_label(ui, "Yenileme Bildirimi");
+    CHECK(nui_get_value(ui, progress, &value) == NUI_OK && value > .63f && value < .65f);
+    CHECK(!strcmp(ui->nodes[nui_slot(ui, search)].placeholder, "Dosya ara"));
+    click(files, search);
+    const char query[] = "Çizim";
+    input(files, &(nui_input){.action = NUI_TEXT_COMMIT, .text = query, .text_bytes = sizeof(query)-1});
+    text_is(ui, search, query);
+    nui_handle filename = by_label(ui, "Dosya Adı");
+    click(files, filename);
+    input(files, &(nui_input){.action = NUI_TEXT_COMMIT, .text = query, .text_bytes = sizeof(query)-1});
+    text_is(ui, filename, query);
+    CHECK(!strcmp(ui->nodes[nui_slot(ui, filename)].placeholder, "Dosya adı düzenlendi"));
+    nui_rect bounds;
+    CHECK(nui_bounds(ui, list, &bounds) == NUI_OK);
+    uint32_t slot = nui_slot(ui, list);
+    CHECK(ui->nodes[slot].scroll_limit > 0);
+    CHECK(nui_scroll(ui, (bounds.x + 10) * 1.25f, (bounds.y + 10) * 1.25f, 42) == NUI_OK);
+    settle(files, 15000);
+    CHECK(ui->nodes[slot].scroll.current > 0);
+    click(files, by_label(ui, "Yenileme"));
+    settle(files, 16100);
+    CHECK(!(ui->nodes[nui_slot(ui, toast)].modern.flags & NUI_HIDDEN));
+    CHECK(nui_document_wake_ms(files) == 1800);
+    pixels = snapshot(canvas, renderer, ui, &damage);
+    save_frame(pixels, "dosyalar-bildirim");
+    idle(files, 17100);
+    settle(files, 18900);
+    CHECK(ui->nodes[nui_slot(ui, toast)].modern.flags & NUI_HIDDEN);
+    CHECK(nui_document_wake_ms(files) == UINT32_MAX);
+    idle(files, 19900);
+    nui_document_close(files);
+    puts("PASS Dosyalar: input, list scroll, progress, toast expiry and idle frames=0");
+}
+
 int main(int argc, char **argv)
 {
-    CHECK(argc == 4);
+    CHECK(argc == 4 || argc == 6);
     preview_canvas canvas = {0};
     CHECK(canvas_open(&canvas, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"));
     nui_vk *renderer;
@@ -129,6 +320,11 @@ int main(int argc, char **argv)
     CHECK(idle_frames == 0);
     printf("PASS Sohbet: two UTF-8 messages, change event, retained UI state and history, idle frames=%u\n", idle_frames);
     nui_document_close(chat);
+    if (argc == 6) {
+        CHECK(canvas_bold_font(&canvas, "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"));
+        CHECK(canvas_msdf(&canvas, renderer) == VK_SUCCESS);
+        test_templates(argv, &canvas, renderer);
+    }
     nui_vk_destroy(renderer);
     canvas_close(&canvas);
     return 0;

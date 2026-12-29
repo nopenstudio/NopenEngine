@@ -482,7 +482,7 @@ int orbit_canvas(orbit_host *a)
         canvas_icon_path(&a->canvas, scene_clip, NUI_PATH_ICON_GRID, 36, 33, 28, NUI_CRIMSON_INK);
     else if (a->model.mode == ORBIT_COCKPIT ||
              (a->model.mode == ORBIT_SHELL && a->model.resume == ORBIT_COCKPIT))
-        canvas_icon_path(&a->canvas, scene_clip, NUI_PATH_ICON_GLOBE, 28, 7, 28, NUI_CRIMSON_INK);
+        canvas_nopen_mark(&a->canvas, scene_clip, 27, 5, 32);
     const void *pixels = NULL;
     if (a->canvas.failed)
         return 0;

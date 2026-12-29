@@ -103,6 +103,10 @@ typedef struct {
 
 /* The returned geometry is immutable and lives as long as the library. */
 NUI_API const nui_icon_path_v1 *nui_icon_get_path_v1(enum nui_path_icon);
+/* Recognize the published SVG filename stem. COUNT means no match or no icon. */
+NUI_API enum nui_path_icon nui_icon_find_v1(const char *);
+NUI_API nui_status nui_set_icon_v1(nui_context *, nui_handle, enum nui_path_icon);
+NUI_API enum nui_path_icon nui_read_icon_v1(const nui_context *, nui_handle);
 /* Smooth analytic coverage at a sample in view-box units. pixel_size is the
  * physical width of the rendered icon. */
 NUI_API float nui_icon_coverage_v1(const nui_icon_path_v1 *, float x, float y, float pixel_size);

@@ -27,7 +27,7 @@ nui_status nui_set_appearance(nui_context *ui, nui_handle handle, const nui_appe
         return NUI_INVALID_HANDLE;
     if (!style || style->version != NUI_MODERN_VERSION || style->tone > NUI_TONE_MUTED ||
         style->variant > NUI_DANGER || style->typography > NUI_LABEL || style->elevation > 3 ||
-        style->align > NUI_ALIGN_END || (style->flags & ~(2u * NUI_TEXT_FIT - 1u)) ||
+        style->align > NUI_ALIGN_END || (style->flags & ~(2u * NUI_CHECK_MARK - 1u)) ||
         !isfinite(style->shrink) || style->shrink < 0 || style->shrink > 16)
         return NUI_INVALID;
     for (unsigned corner = 0; corner < 4; ++corner)
@@ -227,9 +227,91 @@ nui_status nui_scroll(nui_context *ui, float x, float y, float delta)
     if (!ui || !isfinite(x) || !isfinite(y) || !isfinite(delta))
         return NUI_INVALID;
     nui_update_layout(ui);
-    uint32_t slot = nui_scroll_target(ui, ui->root, x / ui->scale, y / ui->scale);
+    uint32_t slot = nui_scroll_target(ui, nui_scope_slot(ui), x / ui->scale, y / ui->scale);
     if (slot && delta)
         nui_scroll_impulse(ui, slot, delta);
+    return NUI_OK;
+}
+
+nui_status nui_enter(nui_context *ui, nui_handle handle, uint32_t effect)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (effect < NUI_ENTER_FADE || effect > NUI_ENTER_SPRING)
+        return NUI_INVALID;
+    nui_node *node = &ui->nodes[slot];
+    node->entrance = effect;
+    node->entering = 1;
+    node->entrance_progress = 0;
+    nui_invalidate(ui, 0);
+    return NUI_OK;
+}
+
+float nui_offset(const nui_node *node)
+{
+    if (!node->entering || node->entrance == NUI_ENTER_FADE)
+        return 0;
+    return -(node->entrance == NUI_ENTER_SLIDE ? 18.f : 12.f) * (1 - node->entrance_progress);
+}
+
+float nui_opacity(const nui_context *ui, nui_handle handle)
+{
+    float opacity = 1;
+    for (uint32_t slot = nui_slot(ui, handle); slot; slot = ui->nodes[slot].parent)
+        if (ui->nodes[slot].entering)
+            opacity *= ui->nodes[slot].entrance_progress;
+    return opacity;
+}
+
+static int sample_entrance(nui_node *node, uint64_t now)
+{
+    if (!node->entering)
+        return 0;
+    if (node->entering == 1) {
+        node->entrance_epoch = now;
+        node->entering = 2;
+    }
+    const unsigned duration[] = {0, 160, 184, 200};
+    float t = (float)(now - node->entrance_epoch) / duration[node->entrance];
+    if (t >= 1) {
+        node->entering = 0;
+        node->entrance_progress = 1;
+    } else if (node->entrance == NUI_ENTER_SPRING) {
+        node->entrance_progress = 1 - (1 + 8 * t) * expf(-8 * t);
+    } else {
+        float k = 1 - t;
+        node->entrance_progress = 1 - k * k * k;
+    }
+    return 1;
+}
+
+nui_status nui_slider_step(nui_context *ui, nui_handle handle, float step)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (ui->nodes[slot].kind != NUI_SLIDER || !isfinite(step) || step < 0 || step > 1)
+        return NUI_INVALID;
+    ui->nodes[slot].slider_step = step;
+    return NUI_OK;
+}
+
+nui_status nui_scroll_to(nui_context *ui, nui_handle handle, float position)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    nui_node *node = &ui->nodes[slot];
+    if (node->kind != NUI_SCROLLVIEW || !isfinite(position))
+        return NUI_INVALID;
+    nui_update_layout(ui);
+    node->scroll_target = clamp(position, 0, node->scroll_limit);
+    node->overshoot = 0;
+    if (!ui->active_clock)
+        node->scroll.current = node->scroll_target;
+    node->scroll_epoch = ui->now + 1;
+    nui_invalidate(ui, 1);
     return NUI_OK;
 }
 
@@ -251,6 +333,8 @@ uint32_t nui_animate(nui_context *ui, uint64_t now)
         nui_node *node = &ui->nodes[slot];
         if (!node->id)
             continue;
+        repaint |= sample_entrance(node, now);
+        active |= node->entering != 0;
         if (node->burst_duration || node->shimmer_duration) {
             if (node->burst_duration && now - node->burst_start >= node->burst_duration)
                 node->burst_duration = 0;

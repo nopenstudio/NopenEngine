@@ -20,7 +20,8 @@ enum {
     NUI_GRADIENT = 1, NUI_HIGHLIGHT = 2, NUI_ROUND_CLIP = 4, NUI_DISABLED = 8,
     NUI_ELLIPSIS = 16, NUI_TEXT_START = 32, NUI_HIDDEN = 64, NUI_TEXT_END = 128,
     NUI_TEXT_CENTER = 256, NUI_TEXT_BOLD = 512, NUI_ACCENT_GRADIENT = 1024,
-    NUI_TEXT_FIT = 2048 /* Fit to the available single-line width before applying ellipsis. */
+    NUI_TEXT_FIT = 2048, /* Fit to the available single-line width before applying ellipsis. */
+    NUI_MASK_TEXT = 4096, NUI_CHECK_MARK = 8192
 };
 
 typedef struct {
@@ -66,6 +67,16 @@ NUI_API nui_status nui_visit_v3(nui_context *, nui_paint_visitor_v3, void *);
 /* Pump using a caller-owned monotonic millisecond clock. Zero means wait for
  * input; a nonzero result requests a frame on the next display interval. */
 NUI_API uint32_t nui_animate(nui_context *, uint64_t monotonic_ms);
+
+enum { NUI_ENTER_FADE = 1, NUI_ENTER_SLIDE, NUI_ENTER_SPRING };
+/* Starts on the next clock sample. Transitions affect visual opacity and
+ * translation yet leave the allocated layout in place. */
+NUI_API nui_status nui_enter(nui_context *, nui_handle, uint32_t effect);
+NUI_API float nui_opacity(const nui_context *, nui_handle);
+NUI_API nui_status nui_focus_control(nui_context *, nui_handle);
+NUI_API nui_status nui_input_scope(nui_context *, nui_handle);
+NUI_API nui_status nui_slider_step(nui_context *, nui_handle, float normalized_step);
+NUI_API nui_status nui_scroll_to(nui_context *, nui_handle, float position_dip);
 /* Place a direct child of a Panel in parent-local DIP. NULL resets the override. */
 NUI_API nui_status nui_place(nui_context *, nui_handle, const nui_rect *);
 NUI_API nui_status nui_set_tokens(nui_context *, const nui_tokens *);

@@ -9,11 +9,22 @@ Buzlu Cam: 1.
 Kızıl Işıltı: 2.
 Kayma: 3.
 Belirme: 4.
+Yay: 5.
+Birincil: 1.
+İkincil: 2.
+Hayalet: 3.
+Tehlike: 4.
+Başarı: 5.
+Uyarı: 6.
+Karbon Tema: 1.
+Aydınlık Tema: 2.
 
 Fiil oluştur olay seç: { Köprü'deki olay tut. }
 Fiil oluştur yazı al: Yazı Alan { Alan >> Köprü'deki adlı girdi tut. }
-Fiil oluştur satır ekle: Yazı Alan, Yazı Satır { Alan, Satır >> Köprü'deki adlı ekle. }
+Fiil oluştur satır ekle: Yazı Alan, Yazı Satır Metni { Alan, Satır Metni >> Köprü'deki adlı ekle. }
 Fiil oluştur alanı temizle: Yazı Alan { Alan >> Köprü'deki adlı temizle. }
+Fiil oluştur alanı aç: Yazı Alan { [Alan, 1] >> Köprü'deki düğüm. }
+Fiil oluştur alanı kapat: Yazı Alan { [Alan, 0] >> Köprü'deki düğüm. }
 
 Nesne oluştur Bileşen: {
     Sıra: 0.
@@ -33,6 +44,33 @@ Nesne oluştur Bileşen: {
     Yeni Görünürlük: 0.
     Yeni Ölçü: 0.
     Yeni Başlık: 0.
+    Simge Adı: "".
+    Yeni Simge Adı: 0.
+    Ara: 0.
+    Yeni Ara: 0.
+    Kenar: 0.
+    Yeni Kenar: 0.
+    Sütun Sayısı: 0.
+    Yeni Sütun Sayısı: 0.
+    Satır Sayısı: 0.
+    Yeni Satır Sayısı: 0.
+    Alt Sınır: 0.
+    Yeni Alt Sınır: 0.
+    Üst Sınır: 100.
+    Yeni Üst Sınır: 0.
+    Adım: 1.
+    Yeni Adım: 0.
+    Rol Seçimi: 0.
+    Yeni Rol Seçimi: 0.
+    Renk Değeri: 0.
+    Yeni Renk Değeri: 0.
+    Devre Dışı: 0.
+    Yeni Devre Dışı: 0.
+    Tema Seçimi: 0.
+    Yeni Tema Seçimi: 0.
+    Odak İsteği: 0.
+    Kaydırma İsteği: 0.
+    Kaydırma Konumu: 0.
     Fiil oluştur eşle: Tam Kimlik {
         Sıra: Kimlik.
         Yeni Konum: 0.
@@ -42,10 +80,26 @@ Nesne oluştur Bileşen: {
         Yeni Görünürlük: 0.
         Yeni Ölçü: 0.
         Yeni Başlık: 0.
+        Yeni Simge Adı: 0.
+        Yeni Ara: 0.
+        Yeni Kenar: 0.
+        Yeni Sütun Sayısı: 0.
+        Yeni Satır Sayısı: 0.
+        Yeni Alt Sınır: 0.
+        Yeni Üst Sınır: 0.
+        Yeni Adım: 0.
+        Yeni Rol Seçimi: 0.
+        Yeni Renk Değeri: 0.
+        Yeni Devre Dışı: 0.
+        Yeni Tema Seçimi: 0.
+        Odak İsteği: 0.
+        Kaydırma İsteği: 0.
     }
     Fiil oluştur sahnele: Tam Üst, Tam Olaylar, Yazı Ad {
         [Sıra, Üst, Tür, Konum, Genişlik, Yükseklik, Görünüm, Görünür, Olaylar, Ölçü, Başlık, Ad, İçerik,
-         [Yeni Konum, Yeni En, Yeni Boy, Yeni Efekt, Yeni Görünürlük, Yeni Ölçü, Yeni Başlık]] >> Köprü'deki düğüm.
+         [Yeni Konum, Yeni En, Yeni Boy, Yeni Efekt, Yeni Görünürlük, Yeni Ölçü, Yeni Başlık],
+         [Simge Adı, Ara, Kenar, Sütun Sayısı, Satır Sayısı, Alt Sınır, Üst Sınır, Adım, Rol Seçimi, Renk Değeri, Devre Dışı, Tema Seçimi,
+          [Yeni Simge Adı, Yeni Ara, Yeni Kenar, Yeni Sütun Sayısı, Yeni Satır Sayısı, Yeni Alt Sınır, Yeni Üst Sınır, Yeni Adım, Yeni Rol Seçimi, Yeni Renk Değeri, Yeni Devre Dışı, Yeni Tema Seçimi], Odak İsteği, Kaydırma İsteği, Kaydırma Konumu]] >> Köprü'deki düğüm.
     }
     Fiil oluştur sabitle: Tam Yer { Konum: Yer. Yeni Konum: 1. }
     Fiil oluştur yükselt: Tam Boy { Yükseklik: Boy. Yeni Boy: 1. }
@@ -54,12 +108,33 @@ Nesne oluştur Bileşen: {
     Fiil oluştur efekt: Tam Seçim { Görünüm: Seçim. Yeni Efekt: 1. }
     Fiil oluştur ayarla: Tam Değer { Ölçü: Değer. Yeni Ölçü: 1. }
     Fiil oluştur oku: { Sıra >> Köprü'deki girdi tut. }
-    Fiil oluştur ekle: Yazı Satır { Sıra, Satır >> Köprü'deki ekle. }
+    Fiil oluştur ekle: Yazı Satır Metni { Sıra, Satır Metni >> Köprü'deki ekle. }
     Fiil oluştur temizle: { Sıra >> Köprü'deki temizle. }
     Fiil oluştur göster: { Görünür: 1. Yeni Görünürlük: 1. }
     Fiil oluştur gizle: { Görünür: 0. Yeni Görünürlük: 1. }
     Fiil oluştur yenile: { Sıra >> Köprü'deki yenile. }
     Fiil oluştur başla: { Görünür: 1. Yeni Görünürlük: 1. }
+    Fiil oluştur ikon: Yazı Ad { Simge Adı: Ad. Yeni Simge Adı: 1. }
+    Fiil oluştur boşluk: Tam Uzaklık { Ara: Uzaklık. Yeni Ara: 1. }
+    Fiil oluştur iç boşluk: Tam Uzaklık { Kenar: Uzaklık. Yeni Kenar: 1. }
+    Fiil oluştur sütun: Tam Adet { Sütun Sayısı: Adet. Yeni Sütun Sayısı: 1. }
+    Fiil oluştur satır: Tam Adet { Satır Sayısı: Adet. Yeni Satır Sayısı: 1. }
+    Fiil oluştur rol: Tam Seçim { Rol Seçimi: Seçim. Yeni Rol Seçimi: 1. }
+    Fiil oluştur renk: Tam Seçim { Renk Değeri: Seçim. Yeni Renk Değeri: 1. }
+    Fiil oluştur tema: Tam Seçim { Tema Seçimi: Seçim. Yeni Tema Seçimi: 1. }
+    Fiil oluştur değer: Tam Adet { Ölçü: Adet. Yeni Ölçü: 1. }
+    Fiil oluştur aralık: Tam Alt, Tam Üst, Tam Basamak {
+        Alt Sınır: Alt. Üst Sınır: Üst. Adım: Basamak.
+        Yeni Alt Sınır: 1. Yeni Üst Sınır: 1. Yeni Adım: 1.
+    }
+    Fiil oluştur yer tutucu: Yazı İleti { Başlık: İleti. Yeni Başlık: 1. }
+    Fiil oluştur açık: { Ölçü: 1. Yeni Ölçü: 1. }
+    Fiil oluştur kapalı: { Ölçü: 0. Yeni Ölçü: 1. }
+    Fiil oluştur etkin: { Devre Dışı: 0. Yeni Devre Dışı: 1. }
+    Fiil oluştur pasif: { Devre Dışı: 1. Yeni Devre Dışı: 1. }
+    Fiil oluştur aç: { Görünür: 1. Yeni Görünürlük: 1. }
+    Fiil oluştur odakla: { Odak İsteği: 1. }
+    Fiil oluştur kaydır: Tam Yer { Kaydırma İsteği: 1. Kaydırma Konumu: Yer. }
     Fiil oluştur kapat: { Görünür: 0. Yeni Görünürlük: 1. }
 }
 
@@ -75,3 +150,38 @@ Bileşen oluştur Anahtar: { Tür: 8. }
 Bileşen oluştur Sekme: { Tür: 9. }
 Bileşen oluştur Çubuk: { Tür: 10. }
 Bileşen oluştur Resim: { Tür: 11. }
+
+Bileşen oluştur Satır: { Tür: 12. }
+Bileşen oluştur Sütun: { Tür: 13. }
+Bileşen oluştur Izgara: { Tür: 14. }
+Bileşen oluştur Yan Menü: { Tür: 15. }
+Bileşen oluştur Üst Çubuk: { Tür: 16. }
+Bileşen oluştur Bölücü: { Tür: 17. }
+Bileşen oluştur Kaydırılabilir Liste: { Tür: 18. }
+Bileşen oluştur Metin Girişi: { Tür: 19. }
+Bileşen oluştur Şifre Girişi: { Tür: 20. }
+Bileşen oluştur Kaydırıcı: { Tür: 21. }
+Bileşen oluştur Onay Kutusu: { Tür: 22. }
+Bileşen oluştur Seçim Kutusu: { Tür: 23. }
+Bileşen oluştur İlerleme Çubuğu: { Tür: 24. }
+Bileşen oluştur Rozet: { Tür: 25. }
+Bileşen oluştur İkon: { Tür: 26. }
+Bileşen oluştur Modal Pencere: {
+    Tür: 27. Görünür: 0. Görünüm: 5.
+    Düğme oluştur Kapatma Düğmesi: {
+        Başlık: "Kapat". Rol Seçimi: 2. Konum: 1. Genişlik: 120.
+    }
+}
+Bileşen oluştur Bildirim: { Tür: 28. Görünür: 0. Görünüm: 4. }
+
+Bileşen oluştur Onay Kutusu Diyaloğu: {
+    Tür: 29. Görünür: 0. Görünüm: 5.
+    Satır oluştur İşlemler: {
+        Düğme oluştur Onayla: { Başlık: "Onayla". Rol Seçimi: 1. }
+        Düğme oluştur İptal: { Başlık: "İptal". Rol Seçimi: 2. }
+    }
+}
+Pencere oluştur Ayarlar Sayfası: { Tür: 30. }
+Pencere oluştur Dosya Gezgini Şablonu: { Tür: 31. }
+Pencere oluştur Durum Paneli Şablonu: { Tür: 32. }
+Pencere oluştur Form Kartı Şablonu: { Tür: 33. }

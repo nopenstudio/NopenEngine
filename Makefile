@@ -109,7 +109,7 @@ arayuz: $(ARAYUZ_LIBRARY)
 
 $(ARAYUZ_LIBRARY): ui/script/arayuz.ns $(COMPILER_DLL) $(TREE_MANIFEST)
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(TREE_IMPORTS) \
-		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle"
+		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle" --export "alanı aç" --export "alanı kapat"
 
 $(BUILD_DIR)/script-bridge.nbl: tests/script_bridge.ns $(COMPILER_DLL) $(MANIFEST)
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(NATIVE_IMPORTS) \
@@ -121,8 +121,9 @@ $(BUILD_DIR)/script_library.app: tests/script_library.ns $(COMPILER_DLL) $(BUILD
 
 DOCUMENT_COMPILER := $(BUILD_DIR)/document-compiler/NopenUI.Document.dll
 DOCUMENT_APPS := $(addprefix $(BUILD_DIR)/,document-recete.app document-sohbet.app)
+TEMPLATE_APPS := $(addprefix $(BUILD_DIR)/,document-ayarlar.app document-dosyalar.app)
 .PHONY: document-apps
-document-apps: $(DOCUMENT_APPS)
+document-apps: $(DOCUMENT_APPS) $(TEMPLATE_APPS)
 
 $(DOCUMENT_COMPILER): tools/document/Program.cs tools/document/NopenUI.Document.csproj $(COMPILER_DLL)
 	$(DOTNET) build tools/document/NopenUI.Document.csproj -c Release -o "$(dir $@)" \
@@ -148,17 +149,23 @@ $(BUILD_DIR)/test-runtime: tests/runtime.c $(BUILD_DIR)/libnopenui_script.a $(BU
 	$(COMPILE) "$<" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" $(APP_LINK) \
 		-L"$(dir $(RUNTIME_LIB))" -lnopen_runtime -Wl,-rpath,'$$ORIGIN/runtime/build' -lm -o "$@"
 
-.PHONY: test-document
+.PHONY: test-document test-templates
+ifneq ($(SANITIZE),1)
+DOCUMENT_ALLOC_FLAGS := -DNUI_TEST_ALLOC
+endif
 $(BUILD_DIR)/test-document: tests/document.c examples/preview/canvas.c examples/preview/canvas.h \
 		ui/include/nopenui/document.h $(CORE_HEADERS) $(RUNTIME_LIB) \
 		$(BUILD_DIR)/libnopenui_script.a $(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a
-	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview \
+	$(COMPILE) $(DOCUMENT_ALLOC_FLAGS) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview \
 		tests/document.c examples/preview/canvas.c "$(BUILD_DIR)/libnopenui_script.a" \
 		"$(BUILD_DIR)/libnopenui.a" "$(BUILD_DIR)/libnopenui_vulkan.a" $(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) \
 		-L"$(dir $(RUNTIME_LIB))" -lnopen_runtime -Wl,-rpath,'$$ORIGIN/runtime/build' -lm -o "$@"
 
 test-document: $(BUILD_DIR)/test-document $(ARAYUZ_LIBRARY) $(DOCUMENT_APPS)
 	"$<" "$(ARAYUZ_LIBRARY)" $(DOCUMENT_APPS)
+
+test-templates: $(BUILD_DIR)/test-document $(ARAYUZ_LIBRARY) $(DOCUMENT_APPS) $(TEMPLATE_APPS)
+	"$<" "$(ARAYUZ_LIBRARY)" $(DOCUMENT_APPS) $(TEMPLATE_APPS)
 
 test-runtime: $(BUILD_DIR)/test-runtime $(BUILD_DIR)/theme.app $(BUILD_DIR)/launch.app $(BUILD_DIR)/script_state.app $(BUILD_DIR)/script_failure.app $(BUILD_DIR)/script_effects.app $(BUILD_DIR)/script_library.app $(BUILD_DIR)/script-bridge.nbl
 	"$<" "$(BUILD_DIR)/theme.app" "$(BUILD_DIR)/launch.app" "$(BUILD_DIR)/script_state.app" "$(BUILD_DIR)/script_failure.app" "$(BUILD_DIR)/script_effects.app" "$(BUILD_DIR)/script_library.app" "$(BUILD_DIR)/script-bridge.nbl"

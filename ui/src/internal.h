@@ -39,7 +39,10 @@ typedef struct {
     float value, scroll_limit, scroll_target, overshoot;
     uint64_t scroll_epoch;
     nui_motion hover, pressed, focus, enabled, motion, scroll;
-    float graph[NUI_GRAPH_SAMPLES], glow_spread;
+    float graph[NUI_GRAPH_SAMPLES], glow_spread, slider_step;
+    uint32_t entrance, entering, icon;
+    uint64_t entrance_epoch;
+    float entrance_progress;
     uint64_t burst_start, shimmer_start;
     uint32_t graph_count, glow_color, burst_duration, burst_seed, shimmer_duration;
 } nui_node;
@@ -47,6 +50,7 @@ typedef struct {
 struct nui_context {
     nui_node nodes[NUI_SLOTS];
     uint32_t root, focus, hover, capture;
+    nui_handle scope;
     nui_theme theme;
     float scale, width, height;
     nui_text_metrics measure;
@@ -82,5 +86,7 @@ nui_style nui_resolve_style(const nui_context *ui, uint32_t index, uint32_t stat
 void nui_update_layout(nui_context *ui);
 void nui_event_push(nui_context *ui, nui_event_kind kind, uint32_t source);
 void nui_focus(nui_context *ui, uint32_t index);
+float nui_offset(const nui_node *);
+uint32_t nui_scope_slot(const nui_context *);
 
 #endif
