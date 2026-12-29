@@ -250,7 +250,7 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
                               const description *previous, description *next)
 {
     enum { OPTION_FIELDS = OPTION_COUNT + 5 };
-    const int32_t limits[OPTION_COUNT] = {128, 128, 16, 16, 100000, 100000, 200000, 6, INT32_MAX, 1, 2};
+    const int32_t limits[OPTION_COUNT] = {128, 128, 16, 16, 100000, 100000, 200000, 6, 0xffffff, 1, 2};
     np_token fields[OPTION_FIELDS];
     uint32_t count;
     np_status status = api->length(ctx, options, &count);
@@ -275,7 +275,9 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
         } else if (previous && !changed) {
             next->option[i - 1] = previous->option[i - 1];
         } else {
-            int32_t minimum = i - 1 == MINIMUM || i - 1 == MAXIMUM ? -100000 : 0;
+            uint32_t option_index = i - 1;
+            int32_t minimum = option_index == MINIMUM || option_index == MAXIMUM ? -100000 :
+                              option_index == GAP || option_index == PADDING ? -1 : 0;
             status = signed_integer(ctx, api, fields[i], minimum, limits[i - 1], &next->option[i - 1]);
         }
         if (status != NP_OK) return status;
@@ -313,7 +315,7 @@ static np_status NP_CALL record_node(np_context *ctx, const np_api_v1 *api, cons
         status = api->at(ctx, list, i + 1, &fields[i]);
         if (status != NP_OK) return status;
     }
-    description node = {0};
+    description node = {.option = {[GAP] = -1, [PADDING] = -1}};
     uint32_t id;
     uint32_t *dest[] = {&id, &node.parent, &node.kind, &node.anchor, &node.width, &node.height,
                         &node.effect, &node.visible, &node.events};
@@ -355,6 +357,8 @@ static np_status NP_CALL record_node(np_context *ctx, const np_api_v1 *api, cons
     }
     if (document->input_override && document->input_node == id &&
         !node.value_set) node.value = document->input_value;
+    if (node.kind == SELECT && document->count && (uint32_t)node.value > document->nodes[id].row_count)
+        return NP_E_RANGE;
     if (node.kind == SLIDER) {
         int32_t min = node.option[MINIMUM], max = node.option[MAXIMUM];
         if (min >= max || node.option[STEP] < 1 || node.option[STEP] > max - min) return NP_E_RANGE;
@@ -793,21 +797,20 @@ static nui_status arrange_document(nui_document *document)
         nui_rect box;
         status = nui_bounds(document->ui, parent->control, &box);
         if (status != NUI_OK) return status;
-        const float margin = parent->props.option[PADDING] ? (float)parent->props.option[PADDING] :
+        const float margin = parent->props.option[PADDING] >= 0 ? (float)parent->props.option[PADDING] :
                              is_modal(kind) || kind == FORM ? 18 : kind == ROW || kind == COLUMN ? 0 : 12;
-        const float gap = parent->props.option[GAP] ? (float)parent->props.option[GAP] : 8;
+        const float gap = parent->props.option[GAP] >= 0 ? (float)parent->props.option[GAP] : 8;
         float inner = fmaxf(0, box.width - 2 * margin), body = fmaxf(0, box.height - 2 * margin);
         float width = props->width ? (float)props->width : inner;
         float height = preferred_height(props);
         float x = margin, y = margin;
         if (page_sidebar(kind)) {
             bool has_sidebar = false;
-            for (uint32_t j = i; j <= document->count && !has_sidebar; j++)
-                has_sidebar = document->nodes[j].props.parent == props->parent &&
-                              document->nodes[j].props.kind == SIDEBAR;
-            for (uint32_t j = props->parent + 1; j < i && !has_sidebar; j++)
-                has_sidebar = document->nodes[j].props.parent == props->parent &&
-                              document->nodes[j].props.kind == SIDEBAR;
+            for (uint32_t j = props->parent + 1; j <= document->count && !has_sidebar; j++) {
+                const description *candidate = &document->nodes[j].props;
+                has_sidebar = candidate->parent == props->parent && candidate->kind == SIDEBAR &&
+                              candidate->visible;
+            }
             if (has_sidebar) {
                 float side = fminf(220, inner * .27f);
                 if (props->kind == SIDEBAR) {
@@ -1213,8 +1216,18 @@ nui_status nui_document_input(nui_document *document, const nui_input *input)
     document->error[0] = 0;
     if (input->action == NUI_KEY_DOWN && input->key == NUI_KEY_ESCAPE) {
         if (document->select) return choose_popup(document, 0);
-        if (document->modal) return dismiss(document, document->modal);
-        return NUI_OK;
+        uint32_t modal = document->modal;
+        if (!modal) return NUI_OK;
+        if (document->nodes[modal].props.kind == CONFIRM) {
+            for (uint32_t i = modal + 1; i <= document->count; i++) {
+                const description *button = &document->nodes[i].props;
+                if (button->kind == BUTTON && button->parent > modal &&
+                    document->nodes[button->parent].props.parent == modal &&
+                    !strcmp(button->label, "İptal") && (button->events & 1))
+                    return run_event(document, i, 0, false, 0);
+            }
+        }
+        return dismiss(document, modal);
     }
     if (document->select && input->action == NUI_POINTER_DOWN &&
         !point_in(document, document->nodes[document->select].popup, input))

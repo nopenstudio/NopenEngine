@@ -212,6 +212,9 @@ static void test_templates(char **argv, preview_canvas *canvas, nui_vk *renderer
     CHECK((ui->nodes[confirmation_slot].modern.flags & NUI_HIDDEN) &&
           (ui->nodes[modal_slot].modern.flags & NUI_HIDDEN));
     click(settings, by_label(ui, "Değişiklikler"));
+    input(settings, &(nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_ESCAPE});
+    CHECK(ui->nodes[confirmation_slot].modern.flags & NUI_HIDDEN);
+    click(settings, by_label(ui, "Değişiklikler"));
     settle(settings, 15600);
     click(settings, by_label(ui, "Onayla"));
     CHECK((ui->nodes[confirmation_slot].modern.flags & NUI_HIDDEN) &&
