@@ -1,6 +1,5 @@
 #include "orbit.h"
 #include "cursor.inc"
-#include "launcher_icon.inc"
 
 #include <math.h>
 #include <stdio.h>
@@ -341,21 +340,6 @@ static void scene_images(orbit_host *a)
     project(a,a->model.selected);
 }
 
-static void orbit_brand_paint(orbit_host *a, uint32_t left, uint32_t top, uint32_t size)
-{
-    const struct npi_damage damage = a->compose_area;
-    uint32_t x1 = left + size < damage.x + damage.width ? left + size : damage.x + damage.width;
-    uint32_t y1 = top + size < damage.y + damage.height ? top + size : damage.y + damage.height;
-    for (uint32_t y = top > damage.y ? top : damage.y; y < y1; ++y)
-        for (uint32_t x = left > damage.x ? left : damage.x; x < x1; ++x) {
-            uint32_t sx = (x - left) * NOPENIUM_ICON_SIZE / size;
-            uint32_t sy = (y - top) * NOPENIUM_ICON_SIZE / size;
-            const unsigned char *pixel = launcher_icon + 3 * (sy * NOPENIUM_ICON_SIZE + sx);
-            a->image[(size_t)y * a->width + x] = (uint32_t)pixel[0] << 16 |
-                                               (uint32_t)pixel[1] << 8 | pixel[2];
-        }
-}
-
 void orbit_cursor_paint(orbit_host *a)
 {
     if (a->cursor_delegated)
@@ -430,6 +414,7 @@ int orbit_canvas(orbit_host *a)
     canvas_scale(&a->canvas,ui,scale);
     nui_set_tokens(ui, nui_crimson_tokens());
     a->canvas.glass_panel = a->canvas.backdrop_end = a->canvas.wave_panel = 0;
+    a->canvas.glass_sides[0] = a->canvas.glass_sides[1] = 0;
     float x=a->width-182;
     if (a->model.mode!=ORBIT_CONTENT && a->model.mode!=ORBIT_COCKPIT) {
         if (a->model.mode!=ORBIT_DECK) {
@@ -485,12 +470,19 @@ int orbit_canvas(orbit_host *a)
     if (nui_bounds(ui, root, &bounds) != NUI_OK)
         return 0;
     a->layout_ms = (float)(orbit_cpu_ns() - start) / 1000000.0f;
+    a->canvas.pixel_borders = 1;
     if (!canvas_draw_modern(&a->canvas, ui, a->width, a->height, 1, 1))
         return 0;
     if (a->model.mode == ORBIT_COCKPIT)
         orbit_home_effects(a);
     if (a->model.mode != ORBIT_CONTENT)
         orbit_dock_icons(a);
+    const nui_rect scene_clip = {0, 0, a->width / scale, a->height / scale};
+    if (a->model.mode == ORBIT_DECK)
+        canvas_icon_path(&a->canvas, scene_clip, NUI_PATH_ICON_GRID, 36, 33, 28, NUI_CRIMSON_INK);
+    else if (a->model.mode == ORBIT_COCKPIT ||
+             (a->model.mode == ORBIT_SHELL && a->model.resume == ORBIT_COCKPIT))
+        canvas_icon_path(&a->canvas, scene_clip, NUI_PATH_ICON_GLOBE, 28, 7, 28, NUI_CRIMSON_INK);
     const void *pixels = NULL;
     if (a->canvas.failed)
         return 0;
@@ -508,12 +500,6 @@ int orbit_canvas(orbit_host *a)
     }
     copy_ui(a,pixels);
     scene_images(a);
-    if (a->model.mode == ORBIT_DECK)
-        orbit_brand_paint(a, 36, 31, 32);
-    else if (a->model.mode == ORBIT_COCKPIT ||
-             (a->model.mode == ORBIT_SHELL && a->model.resume == ORBIT_COCKPIT))
-        orbit_brand_paint(a, (uint32_t)lroundf(26 * scale),
-                          (uint32_t)lroundf(4 * scale), (uint32_t)lroundf(34 * scale));
     orbit_cursor_paint(a);
     a->painted=1;
     a->painted_mode=a->model.mode;

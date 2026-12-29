@@ -2,6 +2,7 @@
 #define NOPENUI_CRIMSON_H
 
 #include "nopenui/modern.h"
+#include "nopenui/icon.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,8 @@ enum nui_icon {
     NUI_ICON_MARK, NUI_ICON_WIFI, NUI_ICON_VOLUME, NUI_ICON_BELL, NUI_ICON_BATTERY,
     NUI_ICON_POWER, NUI_ICON_GRID, NUI_ICON_PLUS, NUI_ICON_CHECK, NUI_ICON_SHIELD, NUI_ICON_LOCK
 };
+
+NUI_API enum nui_path_icon nui_icon_path_id_v1(enum nui_icon);
 
 /* Emits round-ended segments in a normalized 16 × 16 view box. */
 typedef void (*nui_icon_segment)(void *, float x1, float y1, float x2, float y2);

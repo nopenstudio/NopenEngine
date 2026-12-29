@@ -74,7 +74,8 @@ static int iterate(orbit_host *a,unsigned duration)
 
 static int settle(orbit_host *a)
 {
-    uint64_t deadline=orbit_time()+2500;
+    /* The software Vulkan driver can render a 1080p transition more slowly. */
+    uint64_t deadline=orbit_time()+12000;
     do {
         if (!iterate(a,32))
             return 0;
@@ -146,6 +147,8 @@ static int damage_test(orbit_host *a, int graph)
     uint32_t *partial=malloc(bytes);
     if (!partial)
         return 0;
+    const uint64_t telemetry_due = a->telemetry_due;
+    a->telemetry_due = UINT64_MAX;
     if (graph)
         a->cpu_history[31] = .55f;
     else
@@ -159,6 +162,7 @@ static int damage_test(orbit_host *a, int graph)
     a->reference_full=1;
     ok=ok && orbit_canvas(a);
     a->reference_full=0;
+    a->telemetry_due = telemetry_due;
     size_t mismatches=0;
     for (size_t i=0;i<bytes/4;++i)
         mismatches+=partial[i]!=a->image[i];
@@ -215,7 +219,7 @@ static int group_test(orbit_host *a,int slot)
 
 int orbit_verify(orbit_host *a,const char *dir)
 {
-    struct npi_message config={.op=NPI_CONFIGURE,.id=1,.serial=1,.a=1280,.b=720,.c=1000};
+    struct npi_message config={.op=NPI_CONFIGURE,.id=1,.serial=1,.a=NPI_DEFAULT_W,.b=NPI_DEFAULT_H,.c=1000};
     CHECK(orbit_handle(a,&config));
     char note_file[512];
     int file_length=snprintf(note_file,sizeof(note_file),"%s/tasks.tsv",dir);
@@ -303,7 +307,7 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(iterate(a,100) && a->model.center==2 && a->model.edge==0);
     orbit_pointer(a,a->width*.9f,160,NPI_MOVE);
     CHECK(fabsf(a->model.edge-.25f)<.001f);
-    deadline=orbit_time()+1500;
+    deadline=orbit_time()+8000;
     while (a->model.center<=2.15f && orbit_time()<deadline)
         CHECK(iterate(a,32));
     CHECK(a->model.center>2.15f);
