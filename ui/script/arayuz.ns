@@ -1,0 +1,23 @@
+Fiil oluştur girdi: {
+    Arayüz'deki girdi tut.
+}
+
+Fiil oluştur metin: Yazı İçerik {
+    İçerik >> Arayüz'deki metin.
+}
+
+Fiil oluştur değer: {
+    Arayüz'deki değer tut.
+}
+
+Fiil oluştur değer yaz: Tam Değer {
+    Değer >> Arayüz'deki değer yaz.
+}
+
+Fiil oluştur tema: {
+    Arayüz'deki tema tut.
+}
+
+Fiil oluştur tema yaz: Tam Seçim {
+    Seçim >> Arayüz'deki tema yaz.
+}

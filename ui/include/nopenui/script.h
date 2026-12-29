@@ -41,6 +41,10 @@ nui_status nui_script_open_v3(nui_context *, const nui_script_binding_v3 *, cons
  * context outlives the binding. File paths are supplied by the trusted host. */
 nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, const char *app_path,
                            nui_script **out, char *diagnostic, uint32_t capacity);
+/* The host may explicitly bind one ABI 1.1 library with the application. */
+nui_status nui_script_open_library(nui_context *, const nui_script_binding *, const char *app_path,
+                                  const char *library_path, nui_script **out,
+                                  char *diagnostic, uint32_t capacity);
 void nui_script_close(nui_script *script);
 /* NUI_EMPTY means the event did not match. VM effects commit only on success. */
 nui_status nui_script_dispatch(nui_script *script, const nui_event *event);

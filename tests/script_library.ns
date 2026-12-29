@@ -1,0 +1,3 @@
+Arayüz'ü kat.
+İleti: girdi.
+"Alındı: " + İleti >> metin.

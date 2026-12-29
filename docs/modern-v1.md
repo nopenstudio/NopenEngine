@@ -6,13 +6,13 @@
 | --- | --- |
 | `nopenui/modern.h` | Sürümlü görünüm, yer tutucu, görünürlük, değer, token, animasyon saati ve v3 paint ziyaretçisi. Önceki v1/v2 paint ziyaretçileri ayrı kalır. |
 | Flex / Split | Flex yön, boşluk, iç kenar, büyüme, küçülme ağırlığı ve çapraz hizalama kullanır. Split ilk bölmenin ölçüsünü ayırır ve diğer bölmeye kalanı verir. |
-| Bileşenler | Birincil, ikincil, hayalet ve tehlike butonları, metin girişi, Switch, Slider, Progress, Tabs, ScrollView, Card ve Badge. Kaydırma ve sürükleme konum ivmesi ile pill scrollbar, sınırda esneme ve sonlu sönüm kullanır. |
+| Bileşenler | Birincil, ikincil, hayalet ve tehlike düğmeleri, metin girişi, Switch, Slider, Progress, Tabs, ScrollView, Card ve Badge. Kaydırma ve sürükleme konum ivmesi ile pill scrollbar, sınırda esneme ve sonlu sönüm kullanır. |
 | Tipografi | Display 34, başlık 22, gövde 16 ve ikincil etiket 13 DIP. FreeType glif ölçüsü ve piksel hizalı kapsama. Türkçe UTF-8, metin seçimi, yer tutucu ve UTF-8 sınırında ellipsis. Odak ve metin hareketinden sonra caret bir kez yumuşak biçimde yanıp sabitlenir. |
 | `nui_vk_shape_v1` | Tek instanced Vulkan çiziminde kutu, kenarlık, highlight, dikey gradyan ve dört bağımsız köşe. Yükselti için fragment shader analitik Gaussian uygular. Şekil kendi dikdörtgen sınırına ve en yakın iki yuvarlatılmış üst sınıra göre kırpılır. Vulkan scissor hedef alanını sınırlar. |
 | Çerçeve | GPU ile yuvarlatılmış istemci çerçevesi ve açılış/kapanış ölçek ile opaklık geçişi. SDL geliştirme host’u çerçevesiz pencere açar. NPI üst çerçevesi ve pencere politikası NopenOS PR #8’deki davranışı kullanır. |
 | Animasyon | Hover ve odakta 150–155 ms, basmada 120 ms, temada 200 ms kübik geçiş. Switch, Slider, Progress ve Tabs için 220 ms kritik sönümlü yay, son örnekte kesin son değer. NopenScript yalnız olaylarda çalışır. |
 
-Slot ve tür kontrolleri bütün yeni tanıtıcı girişlerinde uygulanır. `nui_get_value` hedefi, `nui_get_animated_value` sunulan değeri okur. Slider ve Progress [0,1], Switch {0,1}, Tabs sıfır tabanlı tam sekme sırası kullanır. Eski yapı ve `nui_script_open` giriş noktası aynı kalır. `nui_script_open_v2`, erişilecek değer denetimlerini host’un tek tek belirtmesini gerektirir. Yeni NPM2 fiilleri `UI.Bileşen` (olay kaynağının bileşen türü), `UI.Değer` ve `UI.DeğerYaz`dır. Değerler NopenScript’e binlik tamsayı olarak taşınır. Buton ve metin alanı için mevcut olay ve metin fiilleri kullanılır. Değer yazımı Runtime başarılı olduktan sonra uygulanır.
+Slot ve tür kontrolleri bütün yeni tanıtıcı girişlerinde uygulanır. `nui_get_value` hedefi, `nui_get_animated_value` sunulan değeri okur. Slider ve Progress [0,1], Switch {0,1}, Tabs sıfır tabanlı tam sekme sırası kullanır. Eski yapı ve `nui_script_open` giriş noktası aynı kalır. `nui_script_open_v2`, erişilecek değer denetimlerini host’un tek tek belirtmesini gerektirir. Yeni NPM2 fiilleri `Arayüz.bileşen` (olay kaynağının bileşen türü), `Arayüz.değer` ve `Arayüz.değer yaz`dır. Değerler NopenScript’e binlik tamsayı olarak taşınır. Düğme ve metin alanı için mevcut olay ve metin fiilleri kullanılır. Değer yazımı Runtime başarılı olduktan sonra uygulanır.
 
 ## Vitrini derleme
 

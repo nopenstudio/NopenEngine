@@ -37,13 +37,19 @@ Köprü `nopen_embed_register_native` ve `nopen_native_host_data` arayüzlerini 
 
 | Fiil | NPM2 sembolü | Bağ |
 | --- | --- | --- |
-| UI.Olay | `olay` | Olay türü, `Tam Sayı` |
-| UI.Girdi | `girdi` | Host'un seçtiği kontrolün metni |
-| UI.Metin Yaz | `metinyaz` | Host'un seçtiği kontrolün metnini günceller |
-| UI.Tema, UI.Tema Yaz | `tema`, `temayaz` | Tema izniyle 0 karanlık, 1 aydınlık |
-| UI.Durum, UI.Durum Yaz | `durum`, `durumyaz` | Durum izniyle bağa özel `Tam Sayı` |
+| Arayüz.olay | `olay` | Olay türü, `Tam Sayı` |
+| Arayüz.girdi | `girdi` | Host'un seçtiği kontrolün metni |
+| Arayüz.metin | `metin` | Host'un seçtiği kontrolün metnini günceller |
+| Arayüz.tema, Arayüz.tema yaz | `tema`, `tema yaz` | Tema izniyle 0 karanlık, 1 aydınlık |
+| Arayüz.durum, Arayüz.durum yaz | `durum`, `durum yaz` | Durum izniyle bağa özel `Tam Sayı` |
 
 Önizlemede örnek bir NopenScript olay zinciri fare tıklaması, `NUI_CLICK`, gömülü Runtime, `nopen.ui` çağrısı, tema veya metin güncellemesi ve Vulkan sunumundan oluşur. `examples/preview/theme.ns` ve `examples/preview/launch.ns` bu zinciri kullanır. VM'ye Vulkan kaynağı, yerel bellek adresi veya yeni sistem yetkisi verilmez.
+
+## NopenScript v2 kütüphane bağı
+
+`make arayuz` komutu `arayüz.nbl` paketi için katı derleme yapar. Paket metin, girdi, değer ve tema çağrılarını sarar. Host, güvenilir paket yolunu `nui_script_open_library` ile açıkça kaydeder. Tıklama sırasında script mevcut izne bağlı hedefe erişir. `make test-runtime` gerçek olay, kütüphane, NPM2 ve UI zincirini sınar. NPM2 bildirimi [v2 mühür dosyası](../ui/src/nopen.ui-v2.sha256) ile doğrulanır.
+
+Şablon dağıtımı için üst akış `05c5c01ec5` sürümünde iki kapı açık. `kat "arayüz".` kaynak biçimi ayrıştırılamıyor ve `.nbl` paketi yalnızca fonksiyon dışa aktarıyor. Bu nedenle dış paketten `Kart oluştur Kartlık` gibi şablon kullanımı ve nesne içi olay kancalarının otomatik UI bağlanması doğrulanamıyor.
 
 ## NE-UI-005
 
@@ -63,10 +69,10 @@ bir çizim alt katmanı oluşturur, bir çizim Kawase örneklemesini yapar ve bi
 bırakır ve parçacık sayısını 32'den 8'e indirir. Orbit'te F12 ve `NOPENUI_DEVTOOLS` hasar alanını, düzen sınırlarını,
 çizim sayısını ve CPU yerleşim süresini gösterir.
 
-`nui_script_binding_v3` host tarafından seçilen iki denetime izin verir. `Izgara Ayarla` ızgara çocuğunun
-satır ve sütun yayılımını ayarlar. `Işıltı Ayarla` RGBA rengini ve DIP yayılımını alır. `Grafik Güncelle`
-0–1000 aralığında bir örnek ekler, `Parçacık Patlat` 250–450 ms süreli bir olay başlatır. Host olayı
-`nui_poll` ile çeker ve VM'yi UI çağrı yığınının dışında çalıştırır. `Olay Bekle` VM'ye o olayın türünü verir.
+`nui_script_binding_v3` host tarafından seçilen iki denetime izin verir. `ızgara` ızgara çocuğunun
+satır ve sütun yayılımını ayarlar. `ışıltı` RGBA rengini ve DIP yayılımını alır. `örnek ekle`
+0–1000 aralığında bir örnek ekler, `parçacık` 250–450 ms süreli bir olay başlatır. Host olayı
+`nui_poll` ile çeker ve VM'yi UI çağrı yığınının dışında çalıştırır. `olay bekle` VM'ye o olayın türünü verir.
 Başarısız bir VM çalıştırmasında bekleyen değişiklikler uygulanmaz.
 
 ## NE-UI-005c
