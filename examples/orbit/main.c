@@ -759,12 +759,14 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         a->width=msg->a;
         a->height=msg->b;
         a->dpi = msg->c == 1250 || msg->c == 1500 ? msg->c : 1000;
+#ifdef NPI_CURSOR_FEATURE
         a->cursor_delegated = a->socket >= 0 &&
             !memcmp(msg->text + sizeof("damage-v1"), NPI_CURSOR_FEATURE, sizeof(NPI_CURSOR_FEATURE));
         if (a->cursor_delegated && npi_send(a->socket, &(struct npi_message){
                 .op = NPI_CURSOR_DELEGATE, .id = a->id, .serial = a->serial
             }, -1) < 0)
             return 0;
+#endif
         a->pending=0;
         a->model.changed=1;
         for (int i=0;i<ORBIT_APPS;++i)
