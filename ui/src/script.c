@@ -279,8 +279,9 @@ static nui_status valid_text_handle(nui_context *ui, nui_handle handle)
     return status == NUI_SMALL_BUFFER ? NUI_OK : status;
 }
 
-nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, const char *app_path,
-                           nui_script **out, char *diagnostic, uint32_t capacity)
+static nui_status open_script(nui_context *ui, const nui_script_binding *binding,
+                              const char *app_path, const char *library_path,
+                              nui_script **out, char *diagnostic, uint32_t capacity)
 {
     if (!ui || !binding || !app_path || !out || (capacity && !diagnostic) ||
         binding->event < NUI_CLICK || binding->event > NUI_VALUE_CHANGED ||
@@ -306,6 +307,7 @@ nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, c
     }
     nopen_embed_set_limits(script->runtime, 10000, 2u * 1024 * 1024, 64);
     if (!nopen_embed_register_native(script->runtime, "nopen.ui", &module, script) ||
+        (library_path && !nopen_embed_add_lib_file(script->runtime, library_path)) ||
         !nopen_embed_load_app_file(script->runtime, app_path)) {
         if (capacity)
             snprintf(diagnostic, capacity, "%s", nopen_embed_last_error(script->runtime));
@@ -314,6 +316,21 @@ nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, c
     }
     *out = script;
     return NUI_OK;
+}
+
+nui_status nui_script_open(nui_context *ui, const nui_script_binding *binding, const char *app_path,
+                           nui_script **out, char *diagnostic, uint32_t capacity)
+{
+    return open_script(ui, binding, app_path, NULL, out, diagnostic, capacity);
+}
+
+nui_status nui_script_open_library(nui_context *ui, const nui_script_binding *binding,
+                                   const char *app_path, const char *library_path,
+                                   nui_script **out, char *diagnostic, uint32_t capacity)
+{
+    if (!library_path || !*library_path)
+        return NUI_INVALID;
+    return open_script(ui, binding, app_path, library_path, out, diagnostic, capacity);
 }
 
 nui_status nui_script_open_v2(nui_context *ui, const nui_script_binding_v2 *binding, const char *path,

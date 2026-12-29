@@ -1,0 +1,16 @@
+kat "arayüz".
+
+Pencere oluştur Ana Ekran: {
+    Tablo oluştur Reçete: {
+        Sağ Alt Köşe >> sabitle.
+        120 >> yükselt.
+        60 >> genişlet.
+        İçerik: [][]
+    }
+    Düğme oluştur Kaydet: {
+        Sol Alt Köşe >> sabitle.
+        "Kaydet" >> metin.
+        Kızıl Işıltı >> efekt.
+        Fiil oluştur tıkla: { "Kaydedildi" >> bu'daki metin. }
+    }
+}

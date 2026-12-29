@@ -37,13 +37,32 @@ Köprü `nopen_embed_register_native` ve `nopen_native_host_data` arayüzlerini 
 
 | Fiil | NPM2 sembolü | Bağ |
 | --- | --- | --- |
-| UI.Olay | `olay` | Olay türü, `Tam Sayı` |
-| UI.Girdi | `girdi` | Host'un seçtiği kontrolün metni |
-| UI.Metin Yaz | `metinyaz` | Host'un seçtiği kontrolün metnini günceller |
-| UI.Tema, UI.Tema Yaz | `tema`, `temayaz` | Tema izniyle 0 karanlık, 1 aydınlık |
-| UI.Durum, UI.Durum Yaz | `durum`, `durumyaz` | Durum izniyle bağa özel `Tam Sayı` |
+| Arayüz.olay | `olay` | Olay türü, `Tam Sayı` |
+| Arayüz.girdi | `girdi` | Host'un seçtiği kontrolün metni |
+| Arayüz.metin | `metin` | Host'un seçtiği kontrolün metnini günceller |
+| Arayüz.tema, Arayüz.tema yaz | `tema`, `tema yaz` | Tema izniyle 0 karanlık, 1 aydınlık |
+| Arayüz.durum, Arayüz.durum yaz | `durum`, `durum yaz` | Durum izniyle bağa özel `Tam Sayı` |
 
 Önizlemede örnek bir NopenScript olay zinciri fare tıklaması, `NUI_CLICK`, gömülü Runtime, `nopen.ui` çağrısı, tema veya metin güncellemesi ve Vulkan sunumundan oluşur. `examples/preview/theme.ns` ve `examples/preview/launch.ns` bu zinciri kullanır. VM'ye Vulkan kaynağı, yerel bellek adresi veya yeni sistem yetkisi verilmez.
+
+## NopenScript v2 kütüphane bağı
+
+`make arayuz`, NopenScript `4f4545c9e21d5c29c31b86c5668bd8926a364039` ile `build/arayüz.nbl` paketini `--katı` modda üretir. `kat "arayüz".` ile şablonlar, miras alınan fiiller ve yerleşim/efekt sabitleri kullanılabilir. Bir uygulama üstte bir `Pencere` açar. İçindeki şablon bildirimleri otomatik olarak yerel NopenUI çocuklarına bağlanır.
+
+`Fiil oluştur tıkla:` tıklamayı, `Fiil oluştur değiş:` giriş ve değer değişikliklerini karşılar. Olay fiilinde kendi denetiminin fiiline `bu'daki metin` gibi erişilebilir. Diğer denetimlerle adları üzerinden `yazı al`, `satır ekle` ve `alanı temizle` kullanılır. `Anahtar` ve `Çubuk` başlangıç değerini `ayarla` fiilinden alır. `Resim`, kare RGBA piksel satırlarını `İçerik` alanından alır ve 16×16 piksele kadar destekler.
+
+`NopenUI.Document` uygulamanın nesne bildirimlerinden olay ve ağaç bağlarını üretir. `Liste oluştur Ad: { … }` bildiriminde arayüz listesi ile yerleşik `Liste` veri türünü bu adım ayırır. Üretilen kaynak standart derleyiciyle `--katı` modda derlenir. `nui_document_open` doğrulanmış `.app` ve `.nbl` dosyalarını yükler. Host `nui_document_input` ile girdiyi ve `nui_document_resize` ile ekranı günceller. C11 motoru olayları işler ve pencere beklerken kare üretmez. 15 fiilli mevcut NPM2 bildirimi [v2 mühür dosyası](../ui/src/nopen.ui-v2.sha256) ile doğrulanır.
+
+Örnekleri derleyip çalıştırmak için `NOPEN_SCRIPT` değişkenini belirtilen NopenScript çalışma ağacına yöneltin.
+
+```sh
+make NOPEN_SCRIPT=../NopenScript document-apps preview
+build/nopenium-preview --document build/document-recete.app build/arayüz.nbl
+build/nopenium-preview --document build/document-sohbet.app build/arayüz.nbl
+make NOPEN_SCRIPT=../NopenScript test-document test-runtime
+```
+
+`test-document` Vulkan üzerinde gerçek girdiyi, ağaç bağlarını, iki UTF-8 Sohbet iletisini ve boşta sıfır kareyi denetler. `test-runtime` mevcut NPM2 köprüsünü sınar.
 
 ## NE-UI-005
 
@@ -63,10 +82,10 @@ bir çizim alt katmanı oluşturur, bir çizim Kawase örneklemesini yapar ve bi
 bırakır ve parçacık sayısını 32'den 8'e indirir. Orbit'te F12 ve `NOPENUI_DEVTOOLS` hasar alanını, düzen sınırlarını,
 çizim sayısını ve CPU yerleşim süresini gösterir.
 
-`nui_script_binding_v3` host tarafından seçilen iki denetime izin verir. `Izgara Ayarla` ızgara çocuğunun
-satır ve sütun yayılımını ayarlar. `Işıltı Ayarla` RGBA rengini ve DIP yayılımını alır. `Grafik Güncelle`
-0–1000 aralığında bir örnek ekler, `Parçacık Patlat` 250–450 ms süreli bir olay başlatır. Host olayı
-`nui_poll` ile çeker ve VM'yi UI çağrı yığınının dışında çalıştırır. `Olay Bekle` VM'ye o olayın türünü verir.
+`nui_script_binding_v3` host tarafından seçilen iki denetime izin verir. `ızgara` ızgara çocuğunun
+satır ve sütun yayılımını ayarlar. `ışıltı` RGBA rengini ve DIP yayılımını alır. `örnek ekle`
+0–1000 aralığında bir örnek ekler, `parçacık` 250–450 ms süreli bir olay başlatır. Host olayı
+`nui_poll` ile çeker ve VM'yi UI çağrı yığınının dışında çalıştırır. `olay bekle` VM'ye o olayın türünü verir.
 Başarısız bir VM çalıştırmasında bekleyen değişiklikler uygulanmaz.
 
 ## NE-UI-005c

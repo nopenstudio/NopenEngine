@@ -32,17 +32,17 @@ MANIFEST := $(BUILD_DIR)/nopen.ui.npm2
 COMPILER_DLL := $(BUILD_DIR)/compiler/Nopen.Compiler.dll
 PREVIEW_APPS := $(addprefix $(BUILD_DIR)/,theme.app launch.app settings.app)
 NATIVE_IMPORTS := --native-manifest "$(MANIFEST)" \
-	--native-import UI.Durum nopen.ui durum --native-import "UI.Durum Yaz" nopen.ui durumyaz \
-	--native-import UI.Girdi nopen.ui girdi --native-import "UI.Metin Yaz" nopen.ui metinyaz \
-	--native-import UI.Olay nopen.ui olay --native-import UI.Tema nopen.ui tema \
-	--native-import "UI.Tema Yaz" nopen.ui temayaz \
-	--native-import UI.Değer nopen.ui deger --native-import "UI.Değer Yaz" nopen.ui degeryaz \
-	--native-import UI.Bileşen nopen.ui bilesen \
-	--native-import "UI.Olay Bekle" nopen.ui olaybekle \
-	--native-import "UI.Izgara Ayarla" nopen.ui izgaraayarla \
-	--native-import "UI.Işıltı Ayarla" nopen.ui isiltiayarla \
-	--native-import "UI.Parçacık Patlat" nopen.ui parcacikpatlat \
-	--native-import "UI.Grafik Güncelle" nopen.ui grafikguncelle
+	--native-import "Arayüz.durum" nopen.ui "durum" --native-import "Arayüz.durum yaz" nopen.ui "durum yaz" \
+	--native-import "Arayüz.girdi" nopen.ui "girdi" --native-import "Arayüz.metin" nopen.ui "metin" \
+	--native-import "Arayüz.olay" nopen.ui "olay" --native-import "Arayüz.tema" nopen.ui "tema" \
+	--native-import "Arayüz.tema yaz" nopen.ui "tema yaz" \
+	--native-import "Arayüz.değer" nopen.ui "değer" --native-import "Arayüz.değer yaz" nopen.ui "değer yaz" \
+	--native-import "Arayüz.bileşen" nopen.ui "bileşen" \
+	--native-import "Arayüz.olay bekle" nopen.ui "olay bekle" \
+	--native-import "Arayüz.ızgara" nopen.ui "ızgara" \
+	--native-import "Arayüz.ışıltı" nopen.ui "ışıltı" \
+	--native-import "Arayüz.parçacık" nopen.ui "parçacık" \
+	--native-import "Arayüz.örnek ekle" nopen.ui "örnek ekle"
 
 CFLAGS ?= -O2 -g
 .DEFAULT_GOAL := all
@@ -74,35 +74,87 @@ check-runtime:
 		{ echo 'Set NOPEN_SCRIPT to a compatible NopenScript checkout. See docs/integration.md.' >&2; exit 1; }
 
 $(RUNTIME_LIB): $(wildcard $(RUNTIME)/src/*.[ch] $(RUNTIME)/include/*.h) | check-runtime
-	mkdir -p "$(BUILD_DIR)/runtime"
-	$(MAKE) -C "$(BUILD_DIR)/runtime" -f "$(RUNTIME)/Makefile" VPATH="$(RUNTIME)" \
-		EMBED_SRCS="$(RUNTIME_SOURCES)" CC="$(CC)" CFLAGS='$(RUNTIME_FLAGS)' LDFLAGS='$(LDFLAGS) $(SAN_FLAGS) -lm -ldl -pthread' build/libnopen_runtime.so
+	mkdir -p "$(dir $@)"
+	$(CC) $(RUNTIME_FLAGS) -shared -fPIC $(RUNTIME_SOURCES) $(LDFLAGS) $(SAN_FLAGS) -lm -ldl -pthread -o "$@"
 
 $(COMPILER_DLL): $(shell test ! -d "$(COMPILER)" || find "$(COMPILER)" -type f \( -name '*.cs' -o -name '*.csproj' \) -not -path '*/obj/*' -not -path '*/bin/*') | check-runtime $(BUILD_DIR)
 	$(DOTNET) build "$(COMPILER)/Nopen.Compiler.csproj" -c Release -o "$(BUILD_DIR)/compiler" \
 		--artifacts-path "$(BUILD_DIR)/dotnet" -nologo
 
-$(MANIFEST) $(BUILD_DIR)/ui_manifest.h &: ui/src/manifest.py | $(BUILD_DIR)
+TREE_MANIFEST := $(BUILD_DIR)/nopen.ui.tree.npm2
+TREE_IMPORTS = --native-manifest "$(TREE_MANIFEST)" \
+	--native-import "Köprü.düğüm" nopen.ui.tree düğüm --native-import "Köprü.olay" nopen.ui.tree olay \
+	--native-import "Köprü.girdi" nopen.ui.tree girdi --native-import "Köprü.ekle" nopen.ui.tree ekle \
+	--native-import "Köprü.temizle" nopen.ui.tree temizle --native-import "Köprü.yenile" nopen.ui.tree yenile \
+	--native-import "Köprü.adlı girdi" nopen.ui.tree "adlı girdi" --native-import "Köprü.adlı ekle" nopen.ui.tree "adlı ekle" \
+	--native-import "Köprü.adlı temizle" nopen.ui.tree "adlı temizle"
+
+$(MANIFEST) $(BUILD_DIR)/ui_manifest.h $(TREE_MANIFEST) $(BUILD_DIR)/document_manifest.h &: ui/src/manifest.py ui/src/nopen.ui-v2.sha256 | $(BUILD_DIR)
 	$(PYTHON) "$<" "$(BUILD_DIR)"
 
 $(BUILD_DIR)/%.app: examples/preview/%.ns $(COMPILER_DLL) $(MANIFEST)
-	$(DOTNET) "$(COMPILER_DLL)" compile "$<" -o "$@" $(NATIVE_IMPORTS)
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" $(NATIVE_IMPORTS)
+
+ARAYUZ_LIBRARY := $(BUILD_DIR)/arayüz.nbl
+
+.PHONY: arayuz
+arayuz: $(ARAYUZ_LIBRARY)
+
+$(ARAYUZ_LIBRARY): ui/script/arayuz.ns $(COMPILER_DLL) $(TREE_MANIFEST)
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(TREE_IMPORTS) \
+		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle"
+
+$(BUILD_DIR)/script-bridge.nbl: tests/script_bridge.ns $(COMPILER_DLL) $(MANIFEST)
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(NATIVE_IMPORTS) \
+		--export girdi --export metin --export değer --export "değer yaz" --export tema --export "tema yaz"
+
+$(BUILD_DIR)/script_library.app: tests/script_library.ns $(COMPILER_DLL) $(BUILD_DIR)/script-bridge.nbl
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --reference "$(BUILD_DIR)/script-bridge.nbl" --native-manifest "$(MANIFEST)" \
+		--import "Arayüz.girdi" arayüz girdi --import "Arayüz.metin" arayüz metin
+
+DOCUMENT_COMPILER := $(BUILD_DIR)/document-compiler/NopenUI.Document.dll
+DOCUMENT_APPS := $(addprefix $(BUILD_DIR)/,document-recete.app document-sohbet.app)
+.PHONY: document-apps
+document-apps: $(DOCUMENT_APPS)
+
+$(DOCUMENT_COMPILER): tools/document/Program.cs tools/document/NopenUI.Document.csproj $(COMPILER_DLL)
+	$(DOTNET) build tools/document/NopenUI.Document.csproj -c Release -o "$(dir $@)" \
+		--artifacts-path "$(BUILD_DIR)/document-dotnet" -p:NopenCompiler="$(COMPILER_DLL)" -nologo
+
+$(BUILD_DIR)/document-%.app: examples/script/%.ns $(DOCUMENT_COMPILER) $(ARAYUZ_LIBRARY)
+	$(DOTNET) "$(DOCUMENT_COMPILER)" ui/script/arayuz.ns "$<" "$(basename $@).ns"
+	$(DOTNET) "$(COMPILER_DLL)" compile "$(basename $@).ns" --katı -o "$@" --reference "$(ARAYUZ_LIBRARY)" $(TREE_IMPORTS)
 
 $(BUILD_DIR)/script_%.app: tests/script_%.ns $(COMPILER_DLL) $(MANIFEST)
-	$(DOTNET) "$(COMPILER_DLL)" compile "$<" -o "$@" $(NATIVE_IMPORTS)
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" $(NATIVE_IMPORTS)
 
 $(BUILD_DIR)/script.o: ui/src/script.c $(CORE_HEADERS) ui/include/nopenui/script.h $(BUILD_DIR)/ui_manifest.h $(RUNTIME_LIB)
 	$(COMPILE) -I"$(BUILD_DIR)" -I"$(RUNTIME)/src" -I"$(RUNTIME)/include" -fPIC -c "$<" -o "$@"
 
-$(BUILD_DIR)/libnopenui_script.a: $(BUILD_DIR)/script.o
+$(BUILD_DIR)/document.o: ui/src/document.c $(CORE_HEADERS) ui/include/nopenui/document.h $(BUILD_DIR)/document_manifest.h $(RUNTIME_LIB)
+	$(COMPILE) -I"$(BUILD_DIR)" -I"$(RUNTIME)/src" -I"$(RUNTIME)/include" -fPIC -c "$<" -o "$@"
+
+$(BUILD_DIR)/libnopenui_script.a: $(BUILD_DIR)/script.o $(BUILD_DIR)/document.o
 	$(AR) rcs "$@" $^
 
 $(BUILD_DIR)/test-runtime: tests/runtime.c $(BUILD_DIR)/libnopenui_script.a $(BUILD_DIR)/libnopenui.a $(RUNTIME_LIB)
 	$(COMPILE) "$<" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" $(APP_LINK) \
 		-L"$(dir $(RUNTIME_LIB))" -lnopen_runtime -Wl,-rpath,'$$ORIGIN/runtime/build' -lm -o "$@"
 
-test-runtime: $(BUILD_DIR)/test-runtime $(BUILD_DIR)/theme.app $(BUILD_DIR)/launch.app $(BUILD_DIR)/script_state.app $(BUILD_DIR)/script_failure.app $(BUILD_DIR)/script_effects.app
-	"$<" "$(BUILD_DIR)/theme.app" "$(BUILD_DIR)/launch.app" "$(BUILD_DIR)/script_state.app" "$(BUILD_DIR)/script_failure.app" "$(BUILD_DIR)/script_effects.app"
+.PHONY: test-document
+$(BUILD_DIR)/test-document: tests/document.c examples/preview/canvas.c examples/preview/canvas.h \
+		examples/preview/crimson_icons.inc ui/include/nopenui/document.h $(CORE_HEADERS) $(RUNTIME_LIB) \
+		$(BUILD_DIR)/libnopenui_script.a $(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a
+	$(COMPILE) $(VULKAN_CFLAGS) $(FT_CFLAGS) -Iui/src -Iexamples/preview \
+		tests/document.c examples/preview/canvas.c "$(BUILD_DIR)/libnopenui_script.a" \
+		"$(BUILD_DIR)/libnopenui.a" "$(BUILD_DIR)/libnopenui_vulkan.a" $(APP_LINK) $(VULKAN_LIBS) $(FT_LIBS) \
+		-L"$(dir $(RUNTIME_LIB))" -lnopen_runtime -Wl,-rpath,'$$ORIGIN/runtime/build' -lm -o "$@"
+
+test-document: $(BUILD_DIR)/test-document $(ARAYUZ_LIBRARY) $(DOCUMENT_APPS)
+	"$<" "$(ARAYUZ_LIBRARY)" $(DOCUMENT_APPS)
+
+test-runtime: $(BUILD_DIR)/test-runtime $(BUILD_DIR)/theme.app $(BUILD_DIR)/launch.app $(BUILD_DIR)/script_state.app $(BUILD_DIR)/script_failure.app $(BUILD_DIR)/script_effects.app $(BUILD_DIR)/script_library.app $(BUILD_DIR)/script-bridge.nbl
+	"$<" "$(BUILD_DIR)/theme.app" "$(BUILD_DIR)/launch.app" "$(BUILD_DIR)/script_state.app" "$(BUILD_DIR)/script_failure.app" "$(BUILD_DIR)/script_effects.app" "$(BUILD_DIR)/script_library.app" "$(BUILD_DIR)/script-bridge.nbl"
 
 $(BUILD_DIR)/%.spv: ui/shaders/ui.% | $(BUILD_DIR)
 	$(GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
@@ -125,7 +177,7 @@ $(BUILD_DIR)/libnopenui_vulkan.a: $(BUILD_DIR)/vulkan.o
 vulkan: $(BUILD_DIR)/libnopenui_vulkan.a
 
 $(BUILD_DIR)/nopenium-preview: examples/preview/main.c examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc \
-		ui/src/utf8.h ui/include/nopenui/vulkan.h ui/include/nopenui/ui.h ui/include/nopenui/script.h \
+		ui/src/utf8.h ui/include/nopenui/vulkan.h ui/include/nopenui/ui.h ui/include/nopenui/script.h ui/include/nopenui/document.h \
 		$(BUILD_DIR)/libnopenui.a $(BUILD_DIR)/libnopenui_vulkan.a $(BUILD_DIR)/libnopenui_script.a $(RUNTIME_LIB)
 	$(COMPILE) $(VULKAN_CFLAGS) $(PREVIEW_CFLAGS) -Iui/src examples/preview/main.c examples/preview/canvas.c \
 		"$(BUILD_DIR)/libnopenui_vulkan.a" "$(BUILD_DIR)/libnopenui_script.a" "$(BUILD_DIR)/libnopenui.a" \
@@ -170,7 +222,7 @@ SHOWCASE_APPS := $(addprefix $(BUILD_DIR)/,show-dark.app show-opacity.app show-n
 showcase: $(BUILD_DIR)/nopenium-showcase $(SHOWCASE_APPS)
 
 $(BUILD_DIR)/show-%.app: examples/showcase/%.ns $(COMPILER_DLL) $(MANIFEST)
-	$(DOTNET) "$(COMPILER_DLL)" compile "$<" -o "$@" $(NATIVE_IMPORTS)
+	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" $(NATIVE_IMPORTS)
 
 $(BUILD_DIR)/nopenium-showcase: examples/showcase/main.c examples/showcase/view.c examples/showcase/view.h \
 		examples/preview/canvas.c examples/preview/canvas.h examples/preview/font_memory.h examples/preview/msdf.h examples/preview/crimson_icons.inc $(CORE_HEADERS) ui/include/nopenui/vulkan.h ui/include/nopenui/script.h \

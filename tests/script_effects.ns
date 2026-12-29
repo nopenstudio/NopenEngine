@@ -1,7 +1,7 @@
-Olay: UI'daki Olay Bekle.
+Olay: Arayüz'deki olay bekle.
 Olay = 1 ise {
-    2, 2 >> UI'daki Izgara Ayarla.
-    3843639039, 8 >> UI'daki Işıltı Ayarla.
-    720 >> UI'daki Grafik Güncelle.
-    350 >> UI'daki Parçacık Patlat.
+    2, 2 >> Arayüz'deki ızgara.
+    3843639039, 8 >> Arayüz'deki ışıltı.
+    720 >> Arayüz'deki örnek ekle.
+    350 >> Arayüz'deki parçacık.
 }

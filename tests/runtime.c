@@ -61,7 +61,7 @@ static void check_text(nui_context *ui, nui_handle node, const char *expected)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 6);
+    CHECK(argc == 8);
     nui_context *ui;
     CHECK(nui_create(NUI_ABI_VERSION, &ui) == NUI_OK);
     nui_handle root = add(ui, 0, NUI_STACK);
@@ -126,6 +126,14 @@ int main(int argc, char **argv)
     nui_animate(ui, 2350);
     CHECK(nui_visual_read(ui, cell, &result) == NUI_OK && !result.burst_duration);
     nui_script_close(effects);
+
+    nui_script *library_script;
+    CHECK(nui_script_open_library(ui, &launch_binding, argv[6], argv[7], &library_script,
+                                  diagnostic, sizeof(diagnostic)) == NUI_OK);
+    script_ok(library_script, &event);
+    check_text(ui, output, "Alındı: İzmir ve Iğdır");
+    nui_script_close(library_script);
+    puts("PASS strict .nbl binding: click > NopenScript library > NPM2 > NopenUI");
 
     launch_binding.permissions = 0;
     nui_script *denied = bind(ui, &launch_binding, argv[1]);
