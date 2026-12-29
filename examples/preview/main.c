@@ -472,7 +472,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     app.window = SDL_CreateWindow("Nopenium UI Preview", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  920, 540, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+                                  1920, 1080, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!app.window) {
         fprintf(stderr, "SDL pencere: %s\n", SDL_GetError());
         SDL_Quit();

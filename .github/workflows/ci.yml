@@ -2,7 +2,7 @@ name: NopenUI CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/ne-ui-006-1080p-icons-cursor]
   pull_request:
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
         run: python3 scripts/ns-style-check.py --self-test
       - name: Run UI, Runtime and template applications
         run: |
-          make -j2 NOPEN_SCRIPT=toolchain/NopenScript test test-modern test-runtime test-document test-readback
+          make -j2 NOPEN_SCRIPT=toolchain/NopenScript test test-modern test-runtime test-document test-readback test-icons test-frame
           make -j2 NOPEN_SCRIPT=toolchain/NopenScript preview showcase
       - name: Run ASan, UBSan and leak checks
         env:
@@ -43,4 +43,4 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1
           LSAN_OPTIONS: exitcode=23
         run: |
-          make -j2 NOPEN_SCRIPT=toolchain/NopenScript BUILD=build/sanitized SANITIZE=1 test test-modern test-runtime test-document test-readback
+          make -j2 NOPEN_SCRIPT=toolchain/NopenScript BUILD=build/sanitized SANITIZE=1 test test-modern test-runtime test-document test-readback test-icons

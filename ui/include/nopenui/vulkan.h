@@ -40,6 +40,11 @@ VkResult nui_vk_create_offscreen(VkBool32 allow_software, nui_vk **out);
 VkResult nui_vk_readback(nui_vk *, uint32_t width, uint32_t height,
                         const nui_vk_vertex *, uint32_t count, const void **pixels);
 
+/* An icon uses a square box in physical pixels, top as its tint,
+ * radii[1] as half the view-box stroke width and effect.xy as the
+ * nui_icon_path_v1 first/count range. */
+#define NUI_VK_SHAPE_ICON_PATH_V1 (-10.0f)
+
 /* Version 1 analytic primitive batch. box/rounded boxes are x,y,w,h in
  * pixels; clip uses left,top,right,bottom. Negative radii[0] selects a hard
  * coverage quad (e.g. a glyph span). -2 selects a segment (radii[1]

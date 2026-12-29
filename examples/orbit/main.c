@@ -1056,7 +1056,7 @@ int main(int argc,char **argv)
         return 1;
     if (socket>=0)
         fcntl(socket,F_SETFD,FD_CLOEXEC);
-    orbit_host a={.socket=socket,.signal_fd=signal_fd,.run=1,.drag=-1,.width=1280,.height=720,.mx=927,.my=379,
+    orbit_host a={.socket=socket,.signal_fd=signal_fd,.run=1,.drag=-1,.width=NPI_DEFAULT_W,.height=NPI_DEFAULT_H,.mx=NPI_DEFAULT_W/2,.my=NPI_DEFAULT_H/2,
                   .app_path=verify?argv[3]:ASSETS "/launch.app",.task_expanded=-1};
     a.data_path = getenv("NOPENIUM_DATA_PATH");
     a.devtools = getenv("NOPENUI_DEVTOOLS") != NULL;

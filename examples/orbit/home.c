@@ -19,18 +19,20 @@
 
 enum {
     SIDE = 22, GAP = 16, TASK_TOP = 72, ROW_HEIGHT = 51, NAV_TOP = 57,
-    QUICK_GAP = 9, HEADER_GAP = 16, DOCK_WIDTH = 744
+    QUICK_GAP = 10, HEADER_GAP = 16, DOCK_WIDTH = 744,
+    STRIP_HEIGHT = 58, STRIP_BOTTOM = 23, STRIP_GAP = 14,
+    CARD_PAD = 22, NAV_TEXT = 58, ICON_SIZE = 20, BUTTON_ICON = 18
 };
 
 static float width(const orbit_host *a) { return a->width / orbit_ui_scale(a); }
 static float height(const orbit_host *a) { return a->height / orbit_ui_scale(a); }
 static float top(const orbit_host *a) { return roundf(height(a) * 84 / 720); }
-static float sidebar(const orbit_host *a) { return fminf(244, width(a) * .19f); }
+static float sidebar(const orbit_host *a) { return fminf(252, width(a) * .20f); }
 
 static nui_rect dashboard(const orbit_host *a)
 {
-    float x = SIDE + sidebar(a) + 19;
-    return (nui_rect){x, top(a), width(a) - x - 15, roundf(height(a) * 473 / 720)};
+    float x = SIDE + sidebar(a) + GAP;
+    return (nui_rect){x, top(a), width(a) - x - SIDE, roundf(height(a) * 473 / 720)};
 }
 
 static float top_height(const orbit_host *a)
@@ -82,7 +84,8 @@ static float sidebar_step(const orbit_host *a)
 static nui_rect quick_area(const orbit_host *a)
 {
     nui_rect box = lower_card(a, 2);
-    return (nui_rect){box.x + 14, box.y + 66, box.width - 28, fminf(94, box.height - 78)};
+    const float inset = box.width < 260 ? 14 : 20;
+    return (nui_rect){box.x + inset, box.y + 66, box.width - 2 * inset, fminf(94, box.height - 78)};
 }
 
 static nui_rect quick_button(const orbit_host *a, unsigned index)
@@ -99,8 +102,10 @@ static int contains(nui_rect box, float x, float y)
 
 nui_rect orbit_dock_bounds(const orbit_host *a)
 {
-    float w = fminf(DOCK_WIDTH / orbit_ui_scale(a), width(a) - 56);
-    return (nui_rect){(width(a) - w) * .5f, height(a) - 81, w, 58};
+    const float scale = orbit_ui_scale(a);
+    const float w = fminf(DOCK_WIDTH, width(a) - 2 * SIDE);
+    const float y = roundf(height(a) * scale - (STRIP_HEIGHT + STRIP_BOTTOM) * scale) / scale;
+    return (nui_rect){(width(a) - w) * .5f, y, w, STRIP_HEIGHT};
 }
 
 nui_rect orbit_dock_item(const orbit_host *a, unsigned index)
@@ -108,7 +113,8 @@ nui_rect orbit_dock_item(const orbit_host *a, unsigned index)
     static const unsigned edges[] = {10, 120, 265, 410, 545, 655, 734};
     nui_rect dock = orbit_dock_bounds(a);
     float x = dock.width * edges[index] / DOCK_WIDTH, right = dock.width * edges[index + 1] / DOCK_WIDTH;
-    return (nui_rect){dock.x + x, dock.y + 8, right - x, 42};
+    const float item_height = 42;
+    return (nui_rect){dock.x + x, dock.y + (dock.height - item_height) * .5f, right - x, item_height};
 }
 
 int orbit_dock_hit(const orbit_host *a, float x, float y)
@@ -275,13 +281,14 @@ static void navigation(orbit_host *a, nui_context *ui, nui_handle root)
     float w = sidebar(a), step = sidebar_step(a), group_y = NAV_TOP + 7 * step + 20;
     nui_handle nav = surface(ui, root, (nui_rect){SIDE, top(a) - 1, w, dashboard(a).height + 6},
                              NUI_CRIMSON_PANEL, 15);
-    text_style(ui, nav, (nui_rect){22, 8, w - 27, 34}, "Nopenium / Kullanıcı", 17, INK, NUI_TEXT_BOLD | NUI_TEXT_FIT);
-    divider(ui, nav, 22, 47, w - 44);
+    text_style(ui, nav, (nui_rect){CARD_PAD, 8, w - 2 * CARD_PAD, 34},
+               "Nopenium / Kullanıcı", 17, INK, NUI_TEXT_BOLD | NUI_TEXT_FIT);
+    divider(ui, nav, CARD_PAD, 47, w - 2 * CARD_PAD);
     for (unsigned i = 0; i < sizeof(links) / sizeof(*links); ++i) {
         float y = NAV_TOP + i * step;
         if (i == a->home_room)
             surface(ui, nav, (nui_rect){10, y + 1, w - 20, step - 3}, NUI_CRIMSON_ACTIVE, 10);
-        text_style(ui, nav, (nui_rect){63, y, w - 78, step}, links[i], w < 220 ? 14 : 15,
+        text_style(ui, nav, (nui_rect){NAV_TEXT, y, w - NAV_TEXT - CARD_PAD, step}, links[i], w < 220 ? 14 : 15,
                    i == a->home_room ? INK : 0xdbe0ebffu, NUI_TEXT_FIT);
     }
     divider(ui, nav, 22, group_y, w - 44);
@@ -295,7 +302,8 @@ static void navigation(orbit_host *a, nui_context *ui, nui_handle root)
     else
         snprintf(free_space, sizeof(free_space), "NOPEN_DATA  (%.0f GiB boş)",
                  (a->storage.total - a->storage.used) / 1073741824.0);
-    text(ui, nav, 63, group_y + 50, w - 68, 29, free_space, w < 200 ? 11 : 12, INK);
+    text_style(ui, nav, (nui_rect){NAV_TEXT, group_y + 50, w - NAV_TEXT - CARD_PAD, 29},
+               free_space, w < 200 ? 11 : 12, INK, NUI_TEXT_FIT);
 }
 
 static nui_handle heading(nui_context *ui, nui_handle root, nui_rect box, const char *title, int upper,
@@ -344,7 +352,7 @@ static void hardware(orbit_host *a, nui_context *ui, nui_handle root)
 static nui_rect add_task(nui_rect list)
 {
     const float w = list.width < 355 ? 113 : 136;
-    return (nui_rect){list.x + list.width - w - 13, list.y + 14, w, 37};
+    return (nui_rect){list.x + list.width - w - CARD_PAD, list.y + 14, w, 37};
 }
 
 static void tasks(orbit_host *a, nui_context *ui, nui_handle root)
@@ -354,7 +362,7 @@ static void tasks(orbit_host *a, nui_context *ui, nui_handle root)
     button.y -= box.y;
     nui_handle card = heading(ui, root, box, "Görev Listesi", 1, button.x - HEADER_GAP);
     surface(ui, card, button, NUI_CRIMSON_ACTION, 9);
-    text_style(ui, card, (nui_rect){button.x + 38, button.y, button.width - 46, button.height},
+    text_style(ui, card, (nui_rect){button.x + 12 + BUTTON_ICON + 8, button.y, button.width - 2 * 12 - BUTTON_ICON - 8, button.height},
                "Görev Ekle", 14, INK, NUI_TEXT_FIT);
     if (a->home_editing) {
         surface(ui, card, (nui_rect){24, TASK_TOP, box.width - 48, 33}, NUI_CRIMSON_ACTION, 8);
@@ -401,9 +409,10 @@ static void bottom_cards(orbit_host *a, nui_context *ui, nui_handle root)
     bar(ui, storage, 22, fminf(123, disk.height - 27), disk.width - 39, 16, disk_ratio(a));
     for (unsigned i = 0; i < 4; ++i) {
         const nui_rect tile = quick_button(a, i);
-        const float inset = tile.width < 128 ? 30 : 40;
+        const float pad = tile.width < 128 ? 8 : 12;
+        const float inset = pad + BUTTON_ICON + 8;
         panel(ui, root, tile, !i && a->focus_mode ? 0x301419f5u : 0x181b22e6u, LINE, 9);
-        text_style(ui, root, (nui_rect){tile.x + inset, tile.y, tile.width - inset - 7, tile.height},
+        text_style(ui, root, (nui_rect){tile.x + inset, tile.y, tile.width - inset - pad, tile.height},
                    quick[i], tile.width < 128 ? 12 : 13, INK, NUI_TEXT_FIT);
     }
 }
@@ -413,7 +422,7 @@ static void desktop_time(orbit_host *a, nui_context *ui, nui_handle root)
     if (!a->clock_label[0])
         return;
     const nui_rect dock = orbit_dock_bounds(a);
-    const float available = dock.x - SIDE - 14;
+    const float available = dock.x - SIDE - STRIP_GAP;
     if (available < 122) {
         // At narrow resolutions, use the clear strip below the dock.
         const float y = dock.y + dock.height + 4;
@@ -425,17 +434,18 @@ static void desktop_time(orbit_host *a, nui_context *ui, nui_handle root)
     }
 
     const float date_width = fminf(190, available);
-    const float y = dock.y + (dock.height - 46) * .5f;
-    const nui_rect clock = {SIDE, y, 104, 46};
-    const nui_rect date = {width(a) - SIDE - date_width, y, date_width, 46};
-    panel(ui, root, clock, 0x14161df2u, LINE, 13);
-    panel(ui, root, date, 0x14161df2u, LINE, 13);
-    panel(ui, root, (nui_rect){clock.x + 13, y + 14, 2, 18}, RED, 0, 1);
-    text_style(ui, root, (nui_rect){clock.x + 24, y, clock.width - 35, 46}, a->clock_label,
+    const float y = dock.y, h = dock.height;
+    const nui_rect clock = {SIDE, y, 118, h};
+    const nui_rect date = {width(a) - SIDE - date_width, y, date_width, h};
+    a->canvas.glass_sides[0] = surface(ui, root, clock, NUI_CRIMSON_PANEL, 18);
+    a->canvas.glass_sides[1] = surface(ui, root, date, NUI_CRIMSON_PANEL, 18);
+    panel(ui, root, (nui_rect){clock.x + 16, y + (h - 20) * .5f, 2, 20}, RED, 0, 1);
+    text_style(ui, root, (nui_rect){clock.x + 28, y, clock.width - 40, h}, a->clock_label,
                25, INK, NUI_TEXT_BOLD | NUI_TEXT_FIT);
-    text_style(ui, root, (nui_rect){date.x + 12, y + 5, date.width - 25, 19}, a->date_label,
+    const float lines = 19 + 16, date_y = y + (h - lines) * .5f;
+    text_style(ui, root, (nui_rect){date.x + 16, date_y, date.width - 32, 19}, a->date_label,
                15, INK, NUI_TEXT_END | NUI_TEXT_BOLD | NUI_TEXT_FIT);
-    text_style(ui, root, (nui_rect){date.x + 12, y + 24, date.width - 25, 16}, a->weekday_label,
+    text_style(ui, root, (nui_rect){date.x + 16, date_y + 19, date.width - 32, 16}, a->weekday_label,
                12, MUTED, NUI_TEXT_END | NUI_TEXT_FIT);
 }
 
@@ -477,14 +487,13 @@ void orbit_dock(orbit_host *a, nui_context *ui, nui_handle root)
     const char *names[] = {"Ev", "Nopenium", "Windows", "Android", "Üs"};
     unsigned selected = a->model.mode == ORBIT_REALM ? (a->model.realm == 2 ? 2u : 3u) :
                         a->model.mode == ORBIT_SHELL ? 4u : a->model.mode == ORBIT_COCKPIT ? 0u : 1u;
-    surface(ui, root, (nui_rect){dock.x, dock.y + 2, dock.width, dock.height}, NUI_CRIMSON_ACTION, 29);
-    a->canvas.glass_panel = surface(ui, root, dock, NUI_CRIMSON_PANEL, 29);
+    a->canvas.glass_panel = surface(ui, root, dock, NUI_CRIMSON_PANEL, STRIP_HEIGHT * .5f);
     for (unsigned i = 0; i < 5; ++i) {
         nui_rect cell = orbit_dock_item(a, i);
         if (selected == i)
             surface(ui, root, (nui_rect){cell.x + 1, cell.y, cell.width - 15, 40}, NUI_CRIMSON_ACTIVE, 20);
         const float text_x = cell.width < 100 ? 39 : 49;
-        text_style(ui, root, (nui_rect){cell.x + text_x, cell.y, cell.width - text_x - 6, 40},
+        text_style(ui, root, (nui_rect){cell.x + text_x, cell.y, cell.width - text_x - 6, cell.height},
                    names[i], dock.width < 650 ? 13 : 15, selected == i ? INK : 0xdbe0ebffu, NUI_TEXT_FIT);
     }
     const nui_rect launcher = orbit_home_launcher(a);
@@ -501,29 +510,33 @@ void orbit_dock_icons(orbit_host *a)
                         a->model.mode == ORBIT_SHELL ? 4u : a->model.mode == ORBIT_COCKPIT ? 0u : 1u;
     for (unsigned i = 0; i < 5; ++i) {
         nui_rect cell = orbit_dock_item(a, i);
-        canvas_icon(canvas, screen, icons[i], cell.x + (cell.width < 100 ? 12 : 19), cell.y + 10, 20, selected == i ? INK : MUTED);
+        canvas_icon(canvas, screen, icons[i], cell.x + (cell.width < 100 ? 12 : 19), cell.y + (cell.height - ICON_SIZE) * .5f, ICON_SIZE, selected == i ? INK : MUTED);
     }
     nui_rect launcher = orbit_home_launcher(a);
     canvas_icon(canvas, screen, NUI_ICON_GRID, launcher.x + (launcher.width - 20) * .5f + 3,
-                launcher.y + 10, 20, INK);
+                launcher.y + (launcher.height - ICON_SIZE) * .5f, ICON_SIZE, INK);
 }
 
 static void icons(orbit_host *a, nui_rect screen)
 {
     preview_canvas *c = &a->canvas;
     const float w = width(a);
-    const enum nui_icon status[] = {NUI_ICON_WIFI, NUI_ICON_VOLUME, NUI_ICON_BELL,
-                                   NUI_ICON_BATTERY, NUI_ICON_POWER};
+    const int charge = a->battery_percent;
+    const enum nui_path_icon battery = charge < 0 ? NUI_PATH_ICON_BATTERY_0 :
+        charge >= 70 ? NUI_PATH_ICON_BATTERY_3 : charge >= 35 ? NUI_PATH_ICON_BATTERY_2 :
+        charge >= 10 ? NUI_PATH_ICON_BATTERY_1 : NUI_PATH_ICON_BATTERY_0;
+    const enum nui_path_icon status[] = {NUI_PATH_ICON_WIFI_3, NUI_PATH_ICON_VOLUME_3, NUI_PATH_ICON_BELL,
+                                        battery, NUI_PATH_ICON_POWER};
     const int right[] = {276, 232, 188, 143, 40};
     for (unsigned i = 0; i < sizeof(status) / sizeof(*status); ++i)
-        canvas_icon(c, screen, status[i], w - right[i], 11, 20, INK);
+        canvas_icon_path(c, screen, status[i], w - right[i], 11, ICON_SIZE, INK);
     const enum nui_icon nav[] = {NUI_ICON_HOME, NUI_ICON_SYNC, NUI_ICON_DOCUMENT, NUI_ICON_PHOTO,
                                  NUI_ICON_DOWNLOAD, NUI_ICON_MUSIC, NUI_ICON_VIDEO};
     float step = sidebar_step(a), y = top(a) - 1 + NAV_TOP;
     for (unsigned i = 0; i < sizeof(nav) / sizeof(*nav); ++i)
-        canvas_icon(c, screen, nav[i], SIDE + 28, y + i * step + (step - 20) * .5f, 20,
+        canvas_icon(c, screen, nav[i], SIDE + CARD_PAD + 4, y + i * step + (step - ICON_SIZE) * .5f, ICON_SIZE,
                     i == a->home_room ? INK : MUTED);
-    canvas_icon(c, screen, NUI_ICON_DRIVE, SIDE + 27, y + 7 * step + 74, 20, MUTED);
+    canvas_icon(c, screen, NUI_ICON_DRIVE, SIDE + CARD_PAD + 4, y + 7 * step + 74, ICON_SIZE, MUTED);
     if (a->home_room)
         return;
     const nui_rect boxes[] = {hardware_box(a), orbit_home_list(a), lower_card(a, 0), lower_card(a, 1), lower_card(a, 2)};
@@ -532,7 +545,8 @@ static void icons(orbit_host *a, nui_rect screen)
         canvas_icon(c, screen, headers[i], boxes[i].x + (i < 2 ? 28 : 25),
                     boxes[i].y + (i < 2 ? 22 : 17), 20, RED);
     nui_rect button = add_task(boxes[1]);
-    canvas_icon(c, screen, NUI_ICON_PLUS, button.x + 14, button.y + 9, 19, INK);
+    canvas_icon(c, screen, NUI_ICON_PLUS, button.x + 12,
+                button.y + (button.height - BUTTON_ICON) * .5f, BUTTON_ICON, INK);
     if (!a->home_editing)
         for (unsigned i = 0; i < orbit_home_rows(a) && i + a->note_scroll < a->note_count; ++i)
             if (a->notes[a->note_count - i - a->note_scroll - 1].done == 1)
@@ -541,8 +555,8 @@ static void icons(orbit_host *a, nui_rect screen)
     const enum nui_icon controls[] = {NUI_ICON_FOCUS, NUI_ICON_DISPLAY, NUI_ICON_SETTINGS, NUI_ICON_SYNC};
     for (unsigned i = 0; i < 4; ++i) {
         nui_rect tile = quick_button(a, i);
-        canvas_icon(c, screen, controls[i], tile.x + (tile.width < 128 ? 6 : 13),
-                    tile.y + (tile.height - 18) * .5f, 18, INK);
+        canvas_icon(c, screen, controls[i], tile.x + (tile.width < 128 ? 8 : 12),
+                    tile.y + (tile.height - BUTTON_ICON) * .5f, BUTTON_ICON, INK);
     }
 }
 

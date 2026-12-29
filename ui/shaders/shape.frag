@@ -12,10 +12,41 @@ layout(location=9) flat in vec4 roundBox2;
 layout(location=10) flat in vec4 roundRadii2;
 layout(location=0) out vec4 outputColor;
 #ifdef NUI_GLASS
-layout(set=0,binding=0) uniform sampler2D backdrop;
-layout(set=0,binding=1) uniform sampler2D glyphAtlas;
-layout(set=0,binding=2) uniform sampler2D wallpaper;
+layout(set=1,binding=0) uniform sampler2D backdrop;
+layout(set=1,binding=1) uniform sampler2D glyphAtlas;
+layout(set=1,binding=2) uniform sampler2D wallpaper;
 #endif
+
+struct IconPrimitive {
+    vec4 endpoints;
+    vec3 circle;
+    uint kind;
+};
+layout(std430, set=0, binding=0) readonly buffer IconGeometry {
+    IconPrimitive primitives[];
+} icons;
+
+float cross2(vec2 a, vec2 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
+float iconDistance(IconPrimitive primitive, vec2 point) {
+    vec2 a = primitive.endpoints.xy, b = primitive.endpoints.zw;
+    if (primitive.kind == 0) {
+        vec2 segment = b - a;
+        return length(point - a - segment * clamp(dot(point - a, segment) / dot(segment, segment), 0, 1));
+    }
+    if (primitive.kind == 1)
+        return abs(length(point - a) - primitive.circle.z);
+
+    vec2 center = primitive.circle.xy, delta = point - center;
+    float orient = primitive.kind == 2 || primitive.kind == 4 ? 1 : -1;
+    bool after = orient * cross2(a - center, delta) >= 0;
+    bool before = orient * cross2(delta, b - center) >= 0;
+    if (primitive.kind >= 4 ? after || before : after && before)
+        return abs(length(delta) - primitive.circle.z);
+    return min(length(point - a), length(point - b));
+}
 
 float roundedDistance(vec2 p, vec4 box, vec4 corners) {
     vec2 halfSize = box.zw * .5;
@@ -79,6 +110,17 @@ void main() {
         float depth = uv.y - crest;
         float wave = smoothstep(-.045, .055, depth) * exp(-max(0, depth) * 3.8);
         outputColor = vec4(top.rgb, top.a * wave * clipAlpha);
+        return;
+    }
+    if (radii.x == -10) {
+        uint length = uint(icons.primitives.length());
+        uint first = uint(clamp(parameters.x, 0, float(length)));
+        uint count = uint(clamp(parameters.y, 0, float(min(32u, length - first))));
+        vec2 local = (pixel - dimensions.xy) * (24 / dimensions.z);
+        float distance = 100;
+        for (uint index = first; index < first + count; ++index)
+            distance = min(distance, iconDistance(icons.primitives[index], local));
+        outputColor = vec4(top.rgb, top.a * clipAlpha * coverage((distance - radii.y) * dimensions.z / 24));
         return;
     }
     if (radii.x == -2) {

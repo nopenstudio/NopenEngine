@@ -24,10 +24,10 @@ typedef struct {
     uint32_t rounded_count;
     float zoom, opacity, origin_x, origin_y;
     int modern;
-    uint32_t pil_tasarrufu, backdrop_count;
+    uint32_t pil_tasarrufu, backdrop_count, pixel_borders;
     uint32_t pixel_width, pixel_height, wallpaper_width, wallpaper_height;
     int wallpaper_system;
-    nui_handle backdrop_end, glass_panel, wave_panel;
+    nui_handle backdrop_end, glass_panel, glass_sides[2], wave_panel;
     const nui_context *visual_ui;
     float scale;
     int failed;
@@ -53,6 +53,7 @@ void canvas_outline(preview_canvas *, nui_rect bounds, nui_rect clip, uint32_t c
 void canvas_glow(preview_canvas *, nui_rect bounds, nui_rect clip, float spread, uint32_t color);
 void canvas_path(preview_canvas *, nui_rect clip, float x1, float y1, float x2, float y2,
                  float stroke, uint32_t color);
+void canvas_icon_path(preview_canvas *, nui_rect clip, enum nui_path_icon, float x, float y, float size, uint32_t color);
 void canvas_icon(preview_canvas *, nui_rect clip, enum nui_icon, float x, float y, float size, uint32_t color);
 void canvas_sparkline(preview_canvas *, nui_rect bounds, const float *samples, uint32_t count, uint32_t color);
 void canvas_shimmer(preview_canvas *, nui_rect bounds, float progress);

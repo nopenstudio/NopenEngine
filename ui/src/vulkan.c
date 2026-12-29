@@ -1,3 +1,6 @@
+#include "nopenui/icon.h"
+#define NUI_ICON_PRIMITIVES_ONLY
+#include "icon_geometry.h"
 #include "nopenui/vulkan.h"
 #include "ui_shaders.h"
 
@@ -72,10 +75,13 @@ struct nui_vk {
     VkSemaphore acquired;
     VkFence submitted;
     VkPipelineLayout pipeline_layout;
+    VkDescriptorSetLayout icon_layout;
+    VkDescriptorPool icon_pool;
+    VkDescriptorSet icon_set;
     glass_cache glass;
     glass_image atlas, wallpaper;
     swap_resources swap;
-    vertex_buffer vertices, readback;
+    vertex_buffer vertices, readback, icons;
     VkImage offscreen_image;
     VkDeviceMemory offscreen_memory;
     int offscreen, shapes;
@@ -154,6 +160,9 @@ void nui_vk_destroy(nui_vk *vk)
         vkDestroyImage(vk->device, vk->offscreen_image, NULL);
         vkFreeMemory(vk->device, vk->offscreen_memory, NULL);
         vkDestroyPipelineLayout(vk->device, vk->pipeline_layout, NULL);
+        vkDestroyDescriptorPool(vk->device, vk->icon_pool, NULL);
+        vkDestroyDescriptorSetLayout(vk->device, vk->icon_layout, NULL);
+        destroy_buffer(vk->device, &vk->icons);
         vkDestroyFence(vk->device, vk->submitted, NULL);
         vkDestroySemaphore(vk->device, vk->acquired, NULL);
         vkDestroyCommandPool(vk->device, vk->pool, NULL);
@@ -305,6 +314,8 @@ static VkBool32 incremental_present(VkPhysicalDevice physical)
     return found;
 }
 
+static VkResult create_icon_geometry(nui_vk *vk);
+
 static VkResult create_device(nui_vk *vk)
 {
     float priority = 1;
@@ -350,9 +361,13 @@ static VkResult create_device(nui_vk *vk)
     status = vkCreateFence(vk->device, &fence, NULL, &vk->submitted);
     if (status != VK_SUCCESS)
         return status;
+    status = create_icon_geometry(vk);
+    if (status != VK_SUCCESS)
+        return status;
     VkPushConstantRange range = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 12};
     VkPipelineLayoutCreateInfo layout = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &vk->icon_layout,
         .pushConstantRangeCount = 1, .pPushConstantRanges = &range
     };
     return vkCreatePipelineLayout(vk->device, &layout, NULL, &vk->pipeline_layout);
@@ -744,6 +759,54 @@ static VkResult reserve_buffer(nui_vk *vk, vertex_buffer *target, VkDeviceSize b
     return VK_SUCCESS;
 }
 
+static VkResult create_icon_geometry(nui_vk *vk)
+{
+    _Static_assert(sizeof(nui_icon_primitive_v1) == 32 &&
+                   offsetof(nui_icon_primitive_v1, kind) == 28, "std430 icon primitive");
+    VkResult status = reserve_buffer(vk, &vk->icons, sizeof(icon_primitives), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (status != VK_SUCCESS)
+        return status;
+    memcpy(vk->icons.mapped, icon_primitives, sizeof(icon_primitives));
+    if (!vk->icons.coherent) {
+        VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                     .memory = vk->icons.memory, .size = VK_WHOLE_SIZE};
+        status = vkFlushMappedMemoryRanges(vk->device, 1, &range);
+        if (status != VK_SUCCESS)
+            return status;
+    }
+
+    VkDescriptorSetLayoutBinding binding = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                                             VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+    VkDescriptorSetLayoutCreateInfo layout = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &binding
+    };
+    status = vkCreateDescriptorSetLayout(vk->device, &layout, NULL, &vk->icon_layout);
+    if (status != VK_SUCCESS)
+        return status;
+    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+    VkDescriptorPoolCreateInfo pool = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1,
+        .poolSizeCount = 1, .pPoolSizes = &size
+    };
+    status = vkCreateDescriptorPool(vk->device, &pool, NULL, &vk->icon_pool);
+    if (status != VK_SUCCESS)
+        return status;
+    VkDescriptorSetAllocateInfo allocate = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = vk->icon_pool,
+        .descriptorSetCount = 1, .pSetLayouts = &vk->icon_layout
+    };
+    status = vkAllocateDescriptorSets(vk->device, &allocate, &vk->icon_set);
+    if (status == VK_SUCCESS) {
+        VkDescriptorBufferInfo info = {vk->icons.buffer, 0, sizeof(icon_primitives)};
+        VkWriteDescriptorSet write = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vk->icon_set,
+            .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &info
+        };
+        vkUpdateDescriptorSets(vk->device, 1, &write, 0, NULL);
+    }
+    return status;
+}
+
 static VkResult make_sampled_image(nui_vk *vk, glass_image *image, VkExtent2D extent, VkFormat format,
                                    VkImageUsageFlags usage)
 {
@@ -814,9 +877,10 @@ static VkResult create_glass(nui_vk *vk)
     };
     VkResult status = vkCreateDescriptorSetLayout(vk->device, &set, NULL, &cache->set_layout);
     VkPushConstantRange range = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 12};
+    VkDescriptorSetLayout pipeline_sets[] = {vk->icon_layout, cache->set_layout};
     VkPipelineLayoutCreateInfo layout = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
-        .pSetLayouts = &cache->set_layout, .pushConstantRangeCount = 1, .pPushConstantRanges = &range
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2,
+        .pSetLayouts = pipeline_sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &range
     };
     if (status == VK_SUCCESS)
         status = vkCreatePipelineLayout(vk->device, &layout, NULL, &cache->layout);
@@ -1016,8 +1080,10 @@ static void draw_batch(nui_vk *vk, VkRenderPass pass, VkFramebuffer framebuffer,
         struct { float x, y; uint32_t srgb; } params = {2.0f / width, 2.0f / height, vk->swap.srgb};
         vkCmdBindPipeline(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           descriptor ? vk->glass.pipeline : vk->swap.pipeline);
+        if (vk->shapes)
+            vkCmdBindDescriptorSets(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &vk->icon_set, 0, NULL);
         if (descriptor)
-            vkCmdBindDescriptorSets(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptor, 0, NULL);
+            vkCmdBindDescriptorSets(vk->command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &descriptor, 0, NULL);
         vkCmdSetViewport(vk->command, 0, 1, &viewport);
         vkCmdSetScissor(vk->command, 0, 1, &scissor);
         vkCmdPushConstants(vk->command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(params), &params);
