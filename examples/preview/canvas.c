@@ -29,7 +29,8 @@ struct msdf_atlas { msdf_glyph glyphs[2][MSDF_COLS * MSDF_COLS]; };
 enum { ICON_ATLAS_BASE = 208 };
 static const struct {
     enum nui_icon icon;
-    unsigned char distance[MSDF_CELL * MSDF_CELL];
+    /* The baked byte literals include a C terminator beyond the distance field. */
+    unsigned char distance[MSDF_CELL * MSDF_CELL + 1];
 } angular_icons[] = {
 #include "crimson_icons.inc"
 };
