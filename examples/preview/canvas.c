@@ -603,11 +603,33 @@ static void indicators(preview_canvas *canvas, const nui_paint_item_v3 *entry,
     float value = fminf(1, fmaxf(0, entry->value));
     switch (entry->base.item.kind) {
     case NUI_SWITCH: {
+        if (entry->appearance.flags & NUI_CHECK_MARK) {
+            const float size = fmaxf(0, fminf(21*s, box.height - 8*s));
+            const float y = middle - size * .5f;
+            const float radius[] = {3*s, 3*s, 3*s, 3*s};
+            nui_rect check = {box.x + 10*s, y, size, size};
+            uint32_t fill = blend(t->canvas, t->accent, value);
+            sdf(canvas, check, clip, radius, fill, fill, blend(t->muted, t->accent, value), s, 0, 0, alpha);
+            if (value > .01f) {
+                uint32_t color = (t->on_accent & ~255u) | (uint32_t)(255 * value);
+                canvas_path(canvas, clip, check.x + size*.22f, y + size*.50f,
+                            check.x + size*.43f, y + size*.72f, 1.7f*s, color);
+                canvas_path(canvas, clip, check.x + size*.43f, y + size*.72f,
+                            check.x + size*.80f, y + size*.30f, 1.7f*s, color);
+            }
+            break;
+        }
         uint32_t track = blend(t->line, t->accent, value);
-        float diameter = box.height - 8 * s;
+        if (entry->base.item.text_bytes) {
+            float width = fminf(52*s, box.width);
+            float height = fminf(26*s, box.height);
+            box = (nui_rect){box.x + box.width - width, middle - height*.5f, width, height};
+        }
+        float diameter = fmaxf(0, fminf(box.width, box.height) - 8*s);
         pill(canvas, box, clip, track, alpha);
         pill(canvas, (nui_rect){box.x + 4*s + (box.width - diameter - 8*s) * value,
-                                box.y+4*s, diameter, diameter}, clip, blend(t->text, t->on_accent, value), alpha);
+                                box.y + (box.height - diameter)*.5f, diameter, diameter},
+             clip, blend(t->text, t->on_accent, value), alpha);
         break;
     }
     case NUI_SLIDER:
@@ -651,6 +673,8 @@ static void paint_modern(void *user, const nui_paint_item_v3 *item)
         return;
     const nui_tokens *t = &canvas->tokens;
     const float s = canvas->scale;
+    const float opacity = canvas->opacity;
+    canvas->opacity *= nui_opacity(canvas->visual_ui, item->handle);
     nui_paint_item_v2 base = item->base;
     nui_kind kind = base.item.kind;
     const nui_appearance *a = &item->appearance;
@@ -777,6 +801,25 @@ static void paint_modern(void *user, const nui_paint_item_v3 *item)
     base.item.style.foreground = (fg & ~255u) | (uint32_t)((fg & 255u) * alpha);
     base.item.style.font_size = item->explicit_style.mask & NUI_STYLE_FONT_SIZE ?
         item->explicit_style.font_size : a->version ? roles[a->typography] : 16;
+    enum nui_path_icon icon = nui_read_icon_v1(canvas->visual_ui, item->handle);
+    if (icon != NUI_PATH_ICON_COUNT) {
+        const float side = fminf(fminf(box.width, box.height), base.item.text_bytes ? 20*s : 40*s);
+        const float inset = base.item.text_bytes ? 10*s : (box.width - side) * .5f;
+        canvas_icon_path(canvas, (nui_rect){clip.x/s, clip.y/s, clip.width/s, clip.height/s}, icon,
+                         (box.x + inset)/s, (box.y + (box.height - side)*.5f)/s, side/s, fg);
+        if (base.item.text_bytes) {
+            box.x += side + 8*s;
+            box.width = fmaxf(0, box.width - side - 8*s);
+        }
+    }
+    if (kind == NUI_SWITCH) {
+        if (a->flags & NUI_CHECK_MARK) {
+            box.x += 38*s;
+            box.width = fmaxf(0, box.width - 38*s);
+        } else {
+            box.width = fmaxf(0, box.width - 56*s);
+        }
+    }
     if (base.item.text_bytes || (kind == NUI_TEXTBOX && (base.item.focused || item->placeholder_bytes))) {
         if (canvas->bold_face && (a->flags & NUI_TEXT_BOLD)) {
             FT_Face regular = canvas->face;
@@ -793,6 +836,7 @@ static void paint_modern(void *user, const nui_paint_item_v3 *item)
             paint_text(canvas, &base, box, clip, item);
         }
     }
+    canvas->opacity = opacity;
 }
 
 int canvas_draw_modern(preview_canvas *canvas, nui_context *ui, uint32_t width, uint32_t height, float zoom, float opacity)
@@ -897,6 +941,29 @@ void canvas_icon(preview_canvas *canvas, nui_rect clip, enum nui_icon icon,
                  float x, float y, float size, uint32_t color)
 {
     canvas_icon_path(canvas, clip, nui_icon_path_id_v1(icon), x, y, size, color);
+}
+
+void canvas_nopen_mark(preview_canvas *canvas, nui_rect clip, float x, float y, float size)
+{
+    /* Three ribbon silhouettes from the Nopen mark. Coordinates use a 24 px view box. */
+    const struct { float left, right, top_left, top_right, height; uint32_t color; } ribbons[] = {
+        {3, 7.5f, 8, 5, 15, 0xf5f7ffffu},
+        {16.5f, 21, 7, 4, 15, 0xf5f7ffffu},
+        {7.5f, 16.5f, 5, 11.5f, 10.5f, 0xe51926ffu}
+    };
+    const float s = canvas->scale, unit = size * s / 24;
+    for (unsigned i = 0; i < sizeof(ribbons)/sizeof(*ribbons); ++i) {
+        const float width = (ribbons[i].right-ribbons[i].left)*unit;
+        nui_vk_shape_v1 *shape = effect_shape(canvas,
+            (nui_rect){x*s + ribbons[i].left*unit - 1, y*s, width + 2, size*s},
+            to_pixels(clip, s), -11, ribbons[i].color);
+        if (!shape)
+            continue;
+        shape->effect[0] = ribbons[i].top_left*unit * canvas->zoom;
+        shape->effect[1] = ribbons[i].top_right*unit * canvas->zoom;
+        shape->effect[2] = ribbons[i].height*unit * canvas->zoom;
+        shape->effect[3] = canvas->zoom;
+    }
 }
 
 static float graph_y(float sample, float height)

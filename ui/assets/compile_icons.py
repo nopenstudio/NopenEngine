@@ -118,6 +118,9 @@ def compile_icons(source, abi, destination):
     output.extend(["};", "", "#ifndef NUI_ICON_PRIMITIVES_ONLY",
                    "static const nui_icon_path_v1 icon_paths[NUI_PATH_ICON_COUNT] = {",
                    *paths, "};", "#endif", ""])
+    output[-2:-2] = ["static const char *const icon_names[NUI_PATH_ICON_COUNT] = {"] + [
+        f'    [NUI_PATH_ICON_{name}] = "{name.lower()}",' for name, _ in ids
+    ] + ["};"]
     destination.write_text("\n".join(output))
 
 

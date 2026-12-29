@@ -43,10 +43,61 @@ void nui_focus(nui_context *ui, uint32_t index)
     nui_invalidate(ui, 0);
 }
 
+uint32_t nui_scope_slot(const nui_context *ui)
+{
+    uint32_t scope = nui_slot(ui, ui->scope);
+    return scope ? scope : ui->root;
+}
+
+static int in_scope(const nui_context *ui, uint32_t index, uint32_t scope)
+{
+    for (; index; index = ui->nodes[index].parent) {
+        if (ui->nodes[index].modern.flags & (NUI_HIDDEN | NUI_DISABLED))
+            return 0;
+        if (index == scope)
+            return 1;
+    }
+    return 0;
+}
+
+nui_status nui_focus_control(nui_context *ui, nui_handle handle)
+{
+    uint32_t slot = nui_slot(ui, handle);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if (!nui_interactive(&ui->nodes[slot]) || !in_scope(ui, slot, nui_scope_slot(ui)))
+        return NUI_INVALID;
+    if (ui->focus != slot && NUI_EVENTS - ui->event_count < 2)
+        return NUI_LIMIT;
+    nui_focus(ui, slot);
+    return NUI_OK;
+}
+
+nui_status nui_input_scope(nui_context *ui, nui_handle handle)
+{
+    if (!ui)
+        return NUI_INVALID;
+    if (handle && !nui_slot(ui, handle))
+        return NUI_INVALID_HANDLE;
+    if (ui->scope == handle)
+        return NUI_OK;
+    uint32_t scope = handle ? nui_slot(ui, handle) : ui->root;
+    if (ui->focus && !in_scope(ui, ui->focus, scope)) {
+        if (ui->event_count == NUI_EVENTS)
+            return NUI_LIMIT;
+        nui_focus(ui, 0);
+    }
+    ui->scope = handle;
+    ui->capture = ui->drag_scroll = ui->hover = 0;
+    nui_invalidate(ui, 0);
+    return NUI_OK;
+}
+
 static uint32_t hit(const nui_context *ui, uint32_t index, float x, float y)
 {
     const nui_node *node = &ui->nodes[index];
     nui_rect box = node->clip;
+    y -= nui_offset(node);
     if ((node->modern.flags & NUI_HIDDEN) || x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height)
         return 0;
     if ((node->modern.flags & NUI_ROUND_CLIP) || node->kind == NUI_SCROLLVIEW) {
@@ -75,6 +126,24 @@ static void place_caret(nui_context *ui, uint32_t index, float x, int select)
         return;
     float font = nui_resolve_style(ui, index, 0).font_size;
     float target = x - node->bounds.x - 12;
+    if (node->modern.flags & NUI_MASK_TEXT) {
+        float step = ui->measure ? ui->measure(ui->metrics_user, "*", 1, font) : font * .6f;
+        uint32_t offset = 0, count = 0;
+        while (offset < node->caret) {
+            nui_utf8_next(node->text, node->bytes, &offset);
+            ++count;
+        }
+        target += fmaxf(0, step * count + 2 - fmaxf(0, node->bounds.width - 24));
+        offset = 0;
+        for (float edge = step / 2; edge < target && offset < node->bytes; edge += step)
+            nui_utf8_next(node->text, node->bytes, &offset);
+        if (node->caret != offset || (!select && node->anchor != offset)) {
+            node->caret = offset;
+            if (!select) node->anchor = offset;
+            nui_invalidate(ui, 0);
+        }
+        return;
+    }
     if (ui->measure && node->caret) {
         float prefix = ui->measure(ui->metrics_user, node->text, node->caret, font);
         target += fmaxf(0, prefix + 2 - fmaxf(0, node->bounds.width - 24));
@@ -131,7 +200,10 @@ static nui_status position_slider(nui_context *ui, uint32_t slot, float x)
 {
     const nui_rect box = ui->nodes[slot].bounds;
     float value = (x - box.x - 10) / fmaxf(1, box.width - 20);
-    return nui_change_value(ui, slot, roundf(fmaxf(0, fminf(1, value)) * 1000) / 1000);
+    float step = ui->nodes[slot].slider_step;
+    value = fmaxf(0, fminf(1, value));
+    value = value == 1 ? 1 : fminf(1, step > 0 ? roundf(value / step) * step : roundf(value * 1000) / 1000);
+    return nui_change_value(ui, slot, value);
 }
 
 static nui_status pointer_input(nui_context *ui, const nui_input *input)
@@ -139,7 +211,7 @@ static nui_status pointer_input(nui_context *ui, const nui_input *input)
     if (!isfinite(input->x) || !isfinite(input->y))
         return NUI_INVALID;
     float x = input->x / ui->scale, y = input->y / ui->scale;
-    uint32_t index = hit(ui, ui->root, x, y);
+    uint32_t index = hit(ui, nui_scope_slot(ui), x, y);
     if (input->action == NUI_POINTER_DOWN &&
         NUI_EVENTS - ui->event_count < (index && ui->nodes[index].kind == NUI_SLIDER ? 3u : 2u) &&
         (index != ui->focus || (index && ui->nodes[index].kind == NUI_SLIDER)))
@@ -156,7 +228,7 @@ static nui_status pointer_input(nui_context *ui, const nui_input *input)
             ui->capture = index;
             nui_invalidate(ui, 0);
         }
-        ui->drag_scroll = nui_scroll_target(ui, ui->root, x, y);
+        ui->drag_scroll = nui_scroll_target(ui, nui_scope_slot(ui), x, y);
         ui->drag_y = y;
         ui->drag_epoch = ui->now;
         ui->drag_velocity = 0;
@@ -209,7 +281,7 @@ static void focus_order(const nui_context *ui, uint32_t index, uint32_t *order, 
 static nui_status tab(nui_context *ui, uint32_t modifiers)
 {
     uint32_t order[NUI_SLOTS], count = 0;
-    focus_order(ui, ui->root, order, &count);
+    focus_order(ui, nui_scope_slot(ui), order, &count);
     if (!count)
         return NUI_OK;
     uint32_t current = 0;
@@ -261,7 +333,8 @@ static nui_status keyboard(nui_context *ui, const nui_input *input)
     if (node->kind == NUI_SLIDER &&
         (input->key == NUI_KEY_LEFT || input->key == NUI_KEY_RIGHT ||
          input->key == NUI_KEY_HOME || input->key == NUI_KEY_END)) {
-        float step = input->key == NUI_KEY_LEFT ? -.025f : .025f;
+        float step = node->slider_step > 0 ? node->slider_step : .025f;
+        if (input->key == NUI_KEY_LEFT) step = -step;
         float target = input->key == NUI_KEY_HOME ? 0 : input->key == NUI_KEY_END ? 1 : node->value + step;
         return nui_change_value(ui, ui->focus, fminf(1, fmaxf(0, target)));
     }

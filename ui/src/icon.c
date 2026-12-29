@@ -1,12 +1,44 @@
 #include "nopenui/crimson.h"
+#include "internal.h"
 #include "icon_geometry.h"
 
 #include <math.h>
 #include <stdbool.h>
+#include <string.h>
 
 const nui_icon_path_v1 *nui_icon_get_path_v1(enum nui_path_icon icon)
 {
     return (unsigned)icon < NUI_PATH_ICON_COUNT ? &icon_paths[icon] : NULL;
+}
+
+enum nui_path_icon nui_icon_find_v1(const char *name)
+{
+    if (name)
+        for (unsigned i = 0; i < NUI_PATH_ICON_COUNT; ++i)
+            if (!strcmp(name, icon_names[i]))
+                return (enum nui_path_icon)i;
+    return NUI_PATH_ICON_COUNT;
+}
+
+nui_status nui_set_icon_v1(nui_context *ui, nui_handle node, enum nui_path_icon icon)
+{
+    uint32_t slot = nui_slot(ui, node);
+    if (!slot)
+        return NUI_INVALID_HANDLE;
+    if ((unsigned)icon > NUI_PATH_ICON_COUNT)
+        return NUI_INVALID;
+    unsigned value = icon == NUI_PATH_ICON_COUNT ? 0 : (unsigned)icon + 1;
+    if (ui->nodes[slot].icon != value) {
+        ui->nodes[slot].icon = value;
+        nui_invalidate(ui, 0);
+    }
+    return NUI_OK;
+}
+
+enum nui_path_icon nui_read_icon_v1(const nui_context *ui, nui_handle node)
+{
+    uint32_t slot = nui_slot(ui, node);
+    return slot && ui->nodes[slot].icon ? (enum nui_path_icon)(ui->nodes[slot].icon - 1) : NUI_PATH_ICON_COUNT;
 }
 
 enum nui_path_icon nui_icon_path_id_v1(enum nui_icon icon)

@@ -21,7 +21,7 @@ try
     if (windows.Length != 1)
         throw new ArgumentException("Bir arayüz uygulaması bir üst Pencere oluşturur.");
 
-    var nodes = new List<(uint Id, uint Parent, string Path, V07ObjectDeclStmt Decl, bool Click, bool Change)>();
+    var nodes = new List<(uint Id, uint Parent, string Path, V07ObjectDeclStmt Decl, bool Click, bool Change, string? ConfirmAction)>();
     Add(windows[0], "", 0, 0);
     // The v2 compiler reserves Liste for the data type. In a document's
     // block declaration, qualify the UI meaning with its prototype name.
@@ -41,7 +41,7 @@ try
     foreach (var node in nodes)
     {
         if (node.Click)
-            output.AppendLine($"((>> olay seç) = {node.Id * 2}) ise {{ >> {node.Path}'daki tıkla. }}");
+            output.AppendLine($"((>> olay seç) = {node.Id * 2}) ise {{ {node.ConfirmAction ?? $">> {node.Path}'daki tıkla."} }}");
         if (node.Change)
             output.AppendLine($"((>> olay seç) = {node.Id * 2 + 1}) ise {{ >> {node.Path}'daki değiş. }}");
     }
@@ -64,7 +64,7 @@ try
         }
     }
 
-    void Add(V07ObjectDeclStmt node, string owner, uint parent, int depth)
+    void Add(V07ObjectDeclStmt node, string owner, uint parent, int depth, string? dialog = null, string[]? hooks = null)
     {
         if (nodes.Count == 64 || depth == 24)
             throw new ArgumentException("Arayüzün bileşen sınırı aşıldı.");
@@ -74,10 +74,25 @@ try
             .SelectMany(name => prototypes[name].Body ?? [])
             .Concat(node.Body ?? []).ToArray();
         var verbs = members.OfType<V07CallableDeclStmt>().Select(method => method.CanonicalName).ToArray();
-        nodes.Add((id, parent, path, node, verbs.Contains("tıkla"), verbs.Contains("değiş")));
+        string? action = null;
+        if (dialog is not null && owner == dialog && NameKey(node.RawName) == "Kapatma Düğmesi")
+            action = $">> {dialog}'daki kapat.";
+        if (dialog is not null && owner == dialog + "'daki İşlemler" &&
+            NameKey(node.RawName) is "Onayla" or "İptal")
+        {
+            string handler = NameKey(node.RawName) == "Onayla" ? "onayla" : "iptal et";
+            action = hooks!.Contains(handler) ? $">> {dialog}'daki {handler}. " : "";
+            action += $">> {dialog}'daki kapat.";
+        }
+        nodes.Add((id, parent, path, node, action is not null || verbs.Contains("tıkla"), verbs.Contains("değiş"), action));
+        if (Inheritance(node).Any(name => name is "Onay Kutusu Diyaloğu" or "Modal Pencere"))
+        {
+            dialog = path;
+            hooks = verbs;
+        }
         foreach (var child in members.OfType<V07ObjectDeclStmt>())
             if (Inheritance(child).Contains("Bileşen"))
-                Add(child, path, id, depth + 1);
+                Add(child, path, id, depth + 1, dialog, hooks);
     }
 }
 catch (SourceException error)

@@ -287,8 +287,19 @@ static int handle_event(preview *app, const SDL_Event *event)
         input.x = event->button.x * app->pixel_x;
         input.y = event->button.y * app->pixel_y;
         break;
+    case SDL_MOUSEWHEEL:
+        if (app->document) {
+            int x, y;
+            SDL_GetMouseState(&x, &y);
+            float delta = event->wheel.preciseY * -42.f;
+            if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) delta = -delta;
+            return nui_scroll(app->ui, x * app->pixel_x, y * app->pixel_y, delta) == NUI_OK;
+        }
+        return 1;
     case SDL_KEYDOWN:
         if (event->key.keysym.sym == SDLK_ESCAPE) {
+            if (app->document)
+                return pump_ui(app, &(nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_ESCAPE});
             app->running = 0;
             return 1;
         }
@@ -502,10 +513,12 @@ int main(int argc, char **argv)
     if (!app.smoke) {
         while (success && app.running) {
             SDL_Event event;
-            int animated = app.document && nui_animate(app.ui, SDL_GetTicks64());
+            int animated = app.document && nui_document_animate(app.document, SDL_GetTicks64());
             int pending = animated || frame_pending(&app);
-            int received = pending ? SDL_WaitEventTimeout(&event, 16) : SDL_WaitEvent(&event);
-            if (!received && !pending) {
+            uint32_t wake = nui_document_wake_ms(app.document);
+            if (pending && wake > 16) wake = 16;
+            int received = wake != UINT32_MAX ? SDL_WaitEventTimeout(&event, (int)wake) : SDL_WaitEvent(&event);
+            if (!received && wake == UINT32_MAX) {
                 fprintf(stderr, "SDL olay döngüsü: %s\n", SDL_GetError());
                 success = 0;
             }
@@ -515,7 +528,7 @@ int main(int argc, char **argv)
                 } while (success && app.running && SDL_PollEvent(&event));
             }
             if (success && app.running) {
-                if (app.document) nui_animate(app.ui, SDL_GetTicks64());
+                if (app.document) nui_document_animate(app.document, SDL_GetTicks64());
                 success = redraw(&app);
             }
         }

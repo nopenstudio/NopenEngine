@@ -1,0 +1,40 @@
+kat "arayüz".
+
+Ayarlar Sayfası oluştur Sistem Ayarları: {
+    Karbon Tema >> tema.
+    Yan Menü oluştur Kategoriler: {
+        Rozet oluştur Görünüm Rozeti: { "Görünüm" >> metin. Birincil >> rol. }
+        Metin oluştur Erişim: { "Erişilebilirlik" >> metin. }
+    }
+    İkon oluştur Ayar Simgesi: { "ayarlar" >> ikon. }
+    Metin oluştur Ekran Başlığı: { "Ekran ve görünüm" >> metin. }
+    Anahtar oluştur Gece Kipi: { "Gece kipi" >> metin. >> açık. Yay >> efekt. }
+    Metin oluştur Parlaklık Etiketi: { "Parlaklık" >> metin. }
+    Kaydırıcı oluştur Parlaklık: {
+        0, 100, 5 >> aralık.
+        65 >> değer.
+    }
+    Seçim Kutusu oluştur Ölçek: {
+        İçerik: ["%100", "%125", "%150"].
+        2 >> değer.
+    }
+    Düğme oluştur Önizleme: {
+        "Önizlemeyi aç" >> metin.
+        Fiil oluştur tıkla: { "Tema Örneği" >> alanı aç. }
+    }
+    Modal Pencere oluştur Tema Örneği: {
+        "Tema önizlemesi" >> metin.
+        Kayma >> efekt.
+        Metin oluştur Açıklama: { "Karbon ve kızıl vurgular" >> metin. Belirme >> efekt. }
+    }
+    Düğme oluştur Değişiklikler: {
+        "Değişiklikleri doğrula" >> metin.
+        Fiil oluştur tıkla: { "Ayar Onayı" >> alanı aç. }
+    }
+    Onay Kutusu Diyaloğu oluştur Ayar Onayı: {
+        "Ayarlar uygulansın mı?" >> metin.
+        İçerik: ["Yeni görünüm ayarları uygulanacak."].
+        Fiil oluştur onayla: { "Tema Örneği" >> alanı aç. }
+        Fiil oluştur iptal et: { "Tema Örneği" >> alanı kapat. }
+    }
+}

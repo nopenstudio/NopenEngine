@@ -112,6 +112,18 @@ void main() {
         outputColor = vec4(top.rgb, top.a * wave * clipAlpha);
         return;
     }
+    if (radii.x == -11) {
+        vec2 local = pixel - dimensions.xy;
+        float pad = parameters.w, width = dimensions.z - 2 * pad;
+        float x = local.x - pad;
+        float slope = (parameters.y - parameters.x) / width;
+        float y = local.y - parameters.x - slope * x;
+        float distance = max(max(-x, x - width),
+                             max(-y, y - parameters.z) * inversesqrt(1 + slope * slope));
+        float light = mix(1, .60, clamp(y / parameters.z, 0, 1));
+        outputColor = vec4(top.rgb * light, top.a * clipAlpha * coverage(distance));
+        return;
+    }
     if (radii.x == -10) {
         uint length = uint(icons.primitives.length());
         uint first = uint(clamp(parameters.x, 0, float(length)));

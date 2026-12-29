@@ -59,7 +59,7 @@ int nui_container(nui_kind kind)
 
 int nui_textual(nui_kind kind)
 {
-    return kind == NUI_TEXT || kind == NUI_BUTTON || kind == NUI_TEXTBOX || kind == NUI_BADGE;
+    return kind == NUI_TEXT || kind == NUI_BUTTON || kind == NUI_TEXTBOX || kind == NUI_BADGE || kind == NUI_SWITCH;
 }
 
 void nui_invalidate(nui_context *ui, uint32_t layout)

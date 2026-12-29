@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 nui_rect nui_intersect(nui_rect a, nui_rect b)
 {
@@ -404,31 +405,56 @@ void nui_update_layout(nui_context *ui)
     ui->layout_dirty = 0;
 }
 
-static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit,
-                  nui_paint_visitor_v2 visit_v2, nui_paint_visitor_v3 visit_v3, void *user)
+static uint32_t masked_length(const char *text, uint32_t bytes)
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < bytes; ++i)
+        count += ((unsigned char)text[i] & 0xc0u) != 0x80u;
+    return count;
+}
+
+static nui_rect offset_y(nui_rect box, float offset)
+{
+    box.y += offset;
+    return box;
+}
+
+static void paint_node(const nui_context *ui, uint32_t index, float offset, nui_rect clip, nui_rect parent_clip,
+                       nui_paint_visitor visit, nui_paint_visitor_v2 visit_v2, nui_paint_visitor_v3 visit_v3, void *user)
 {
     const nui_node *node = &ui->nodes[index];
-    if ((node->modern.flags & NUI_HIDDEN) || node->clip.width <= 0 || node->clip.height <= 0)
-        return;
     uint32_t focused = index == ui->focus;
     nui_paint_item item = {
-        .bounds = node->bounds, .clip = node->clip,
+        .bounds = offset_y(node->bounds, offset), .clip = clip,
         .style = nui_resolve_style(ui, index, 1), .kind = node->kind,
         .text = node->bytes ? node->text : NULL, .text_bytes = node->bytes, .caret_byte = node->caret,
         .preedit = focused ? ui->preedit : NULL,
         .preedit_bytes = focused ? ui->preedit_bytes : 0,
         .focused = focused
     };
+    uint32_t start = node->anchor < node->caret ? node->anchor : node->caret;
+    uint32_t end = node->anchor > node->caret ? node->anchor : node->caret;
+    char mask[NUI_TEXT_LIMIT + 1], preedit[NUI_TEXT_LIMIT];
+    if (node->modern.flags & NUI_MASK_TEXT) {
+        start = masked_length(node->text, start);
+        end = masked_length(node->text, end);
+        item.caret_byte = masked_length(node->text, node->caret);
+        item.text_bytes = masked_length(node->text, node->bytes);
+        item.preedit_bytes = masked_length(ui->preedit, item.preedit_bytes);
+        memset(mask, '*', item.text_bytes);
+        mask[item.text_bytes] = 0;
+        memset(preedit, '*', item.preedit_bytes);
+        item.text = mask;
+        item.preedit = preedit;
+    }
     if (visit_v2 || visit_v3) {
-        uint32_t start = node->anchor < node->caret ? node->anchor : node->caret;
-        uint32_t end = node->anchor > node->caret ? node->anchor : node->caret;
         nui_paint_item_v2 extended = {item, start, end};
         if (!visit_v3) {
             visit_v2(user, &extended);
         } else {
             nui_paint_item_v3 modern = {
                 .base = extended, .handle = node->id, .appearance = node->modern, .explicit_style = node->style,
-                .parent_clip = node->parent_clip, .placeholder = node->placeholder,
+                .parent_clip = parent_clip, .placeholder = node->placeholder,
                 .placeholder_bytes = node->placeholder_bytes, .child_count = node->child_count,
                 .selected = node->kind == NUI_TABS ? (uint32_t)node->value : 0,
                 .hover = node->initialized ? node->hover.current : (float)(ui->hover == index),
@@ -444,7 +470,10 @@ static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit
                 const nui_node *parent = &ui->nodes[ancestor];
                 if ((parent->modern.flags & NUI_ROUND_CLIP) || parent->kind == NUI_SCROLLVIEW) {
                     nui_rounded_clip *rounded = &modern.rounded[modern.rounded_count++];
-                    rounded->bounds = parent->bounds;
+                    float ancestor_offset = 0;
+                    for (uint32_t owner = ancestor; owner; owner = ui->nodes[owner].parent)
+                        ancestor_offset += nui_offset(&ui->nodes[owner]);
+                    rounded->bounds = offset_y(parent->bounds, ancestor_offset);
                     for (unsigned c = 0; c < 4; ++c)
                         rounded->corner[c] = parent->modern.version ? parent->modern.corner[c] : 10;
                 }
@@ -454,8 +483,24 @@ static void paint(const nui_context *ui, uint32_t index, nui_paint_visitor visit
     } else {
         visit(user, &item);
     }
+}
+
+static void paint(const nui_context *ui, uint32_t index, float offset, nui_rect limit,
+                  nui_paint_visitor visit, nui_paint_visitor_v2 visit_v2, nui_paint_visitor_v3 visit_v3, void *user)
+{
+    const nui_node *node = &ui->nodes[index];
+    if (node->modern.flags & NUI_HIDDEN)
+        return;
+    nui_rect parent = offset_y(node->parent_clip, offset);
+    if (offset || nui_offset(node))
+        parent = nui_intersect(limit, parent);
+    offset += nui_offset(node);
+    nui_rect clip = nui_intersect(parent, offset_y(node->clip, offset));
+    if (clip.width <= 0 || clip.height <= 0)
+        return;
+    paint_node(ui, index, offset, clip, parent, visit, visit_v2, visit_v3, user);
     for (uint32_t child = node->paint_first; child; child = ui->nodes[child].paint_next)
-        paint(ui, child, visit, visit_v2, visit_v3, user);
+        paint(ui, child, offset, clip, visit, visit_v2, visit_v3, user);
 }
 
 nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user)
@@ -464,7 +509,7 @@ nui_status nui_visit(nui_context *ui, nui_paint_visitor visit, void *user)
         return NUI_INVALID;
     nui_update_layout(ui);
     if (ui->root)
-        paint(ui, ui->root, visit, NULL, NULL, user);
+        paint(ui, ui->root, 0, ui->nodes[ui->root].clip, visit, NULL, NULL, user);
     return NUI_OK;
 }
 
@@ -474,7 +519,7 @@ nui_status nui_visit_v2(nui_context *ui, nui_paint_visitor_v2 visit, void *user)
         return NUI_INVALID;
     nui_update_layout(ui);
     if (ui->root)
-        paint(ui, ui->root, NULL, visit, NULL, user);
+        paint(ui, ui->root, 0, ui->nodes[ui->root].clip, NULL, visit, NULL, user);
     return NUI_OK;
 }
 
@@ -484,6 +529,6 @@ nui_status nui_visit_v3(nui_context *ui, nui_paint_visitor_v3 visit, void *user)
         return NUI_INVALID;
     nui_update_layout(ui);
     if (ui->root)
-        paint(ui, ui->root, NULL, NULL, visit, user);
+        paint(ui, ui->root, 0, ui->nodes[ui->root].clip, NULL, NULL, visit, user);
     return NUI_OK;
 }
