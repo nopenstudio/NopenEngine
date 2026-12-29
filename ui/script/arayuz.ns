@@ -1,23 +1,77 @@
-Fiil oluştur girdi: {
-    Arayüz'deki girdi tut.
+Sağ Alt Köşe: 1.
+Sol Alt Köşe: 2.
+Sağ Üst Köşe: 3.
+Sol Üst Köşe: 4.
+Üst Orta: 5.
+Alt Orta: 6.
+Merkez: 7.
+Buzlu Cam: 1.
+Kızıl Işıltı: 2.
+Kayma: 3.
+Belirme: 4.
+
+Fiil oluştur olay seç: { Köprü'deki olay tut. }
+Fiil oluştur yazı al: Yazı Alan { Alan >> Köprü'deki adlı girdi tut. }
+Fiil oluştur satır ekle: Yazı Alan, Yazı Satır { Alan, Satır >> Köprü'deki adlı ekle. }
+Fiil oluştur alanı temizle: Yazı Alan { Alan >> Köprü'deki adlı temizle. }
+
+Nesne oluştur Bileşen: {
+    Sıra: 0.
+    Tür: 0.
+    Konum: 0.
+    Genişlik: 0.
+    Yükseklik: 0.
+    Görünüm: 0.
+    Görünür: 1.
+    Ölçü: 0.
+    Başlık: "".
+    İçerik: [].
+    Yeni Konum: 0.
+    Yeni En: 0.
+    Yeni Boy: 0.
+    Yeni Efekt: 0.
+    Yeni Görünürlük: 0.
+    Yeni Ölçü: 0.
+    Yeni Başlık: 0.
+    Fiil oluştur eşle: Tam Kimlik {
+        Sıra: Kimlik.
+        Yeni Konum: 0.
+        Yeni En: 0.
+        Yeni Boy: 0.
+        Yeni Efekt: 0.
+        Yeni Görünürlük: 0.
+        Yeni Ölçü: 0.
+        Yeni Başlık: 0.
+    }
+    Fiil oluştur sahnele: Tam Üst, Tam Olaylar, Yazı Ad {
+        [Sıra, Üst, Tür, Konum, Genişlik, Yükseklik, Görünüm, Görünür, Olaylar, Ölçü, Başlık, Ad, İçerik,
+         [Yeni Konum, Yeni En, Yeni Boy, Yeni Efekt, Yeni Görünürlük, Yeni Ölçü, Yeni Başlık]] >> Köprü'deki düğüm.
+    }
+    Fiil oluştur sabitle: Tam Yer { Konum: Yer. Yeni Konum: 1. }
+    Fiil oluştur yükselt: Tam Boy { Yükseklik: Boy. Yeni Boy: 1. }
+    Fiil oluştur genişlet: Tam En { Genişlik: En. Yeni En: 1. }
+    Fiil oluştur metin: Yazı İleti { Başlık: İleti. Yeni Başlık: 1. }
+    Fiil oluştur efekt: Tam Seçim { Görünüm: Seçim. Yeni Efekt: 1. }
+    Fiil oluştur ayarla: Tam Değer { Ölçü: Değer. Yeni Ölçü: 1. }
+    Fiil oluştur oku: { Sıra >> Köprü'deki girdi tut. }
+    Fiil oluştur ekle: Yazı Satır { Sıra, Satır >> Köprü'deki ekle. }
+    Fiil oluştur temizle: { Sıra >> Köprü'deki temizle. }
+    Fiil oluştur göster: { Görünür: 1. Yeni Görünürlük: 1. }
+    Fiil oluştur gizle: { Görünür: 0. Yeni Görünürlük: 1. }
+    Fiil oluştur yenile: { Sıra >> Köprü'deki yenile. }
+    Fiil oluştur başla: { Görünür: 1. Yeni Görünürlük: 1. }
+    Fiil oluştur kapat: { Görünür: 0. Yeni Görünürlük: 1. }
 }
 
-Fiil oluştur metin: Yazı İçerik {
-    İçerik >> Arayüz'deki metin.
-}
-
-Fiil oluştur değer: {
-    Arayüz'deki değer tut.
-}
-
-Fiil oluştur değer yaz: Tam Değer {
-    Değer >> Arayüz'deki değer yaz.
-}
-
-Fiil oluştur tema: {
-    Arayüz'deki tema tut.
-}
-
-Fiil oluştur tema yaz: Tam Seçim {
-    Seçim >> Arayüz'deki tema yaz.
-}
+Bileşen oluştur Pencere: { Tür: 1. }
+Bileşen oluştur Kart: { Tür: 2. }
+Bileşen oluştur Tablo: { Tür: 3. }
+Bileşen oluştur Düğme: { Tür: 4. }
+Bileşen oluştur Satır Listesi: { Tür: 5. }
+Satır Listesi oluştur Liste: {}
+Bileşen oluştur Kutu: { Tür: 6. }
+Bileşen oluştur Metin: { Tür: 7. }
+Bileşen oluştur Anahtar: { Tür: 8. }
+Bileşen oluştur Sekme: { Tür: 9. }
+Bileşen oluştur Çubuk: { Tür: 10. }
+Bileşen oluştur Resim: { Tür: 11. }

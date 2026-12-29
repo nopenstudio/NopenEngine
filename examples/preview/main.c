@@ -3,9 +3,11 @@
 #include <SDL_vulkan.h>
 
 #include "canvas.h"
+#include "nopenui/document.h"
 #include "nopenui/script.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 typedef struct {
     SDL_Window *window;
     nui_context *ui;
+    nui_document *document;
     nui_vk *renderer;
     preview_canvas canvas;
     nui_handle header, launcher, buttons, textbox, status, theme_button, notes, settings;
@@ -157,6 +160,8 @@ static int refresh_size(preview *app)
         scale = fminf(4, fmaxf(0.5f, scale));
     }
     canvas_scale(&app->canvas, app->ui, scale);
+    if (app->document)
+        return nui_document_resize(app->document, app->width, app->height, scale) == NUI_OK;
     if (nui_resize(app->ui, app->width, app->height, scale) != NUI_OK)
         return 0;
     if (!app->width || !app->height)
@@ -167,9 +172,17 @@ static int refresh_size(preview *app)
     return nui_set_layout(app->ui, app->buttons, &layout) == NUI_OK;
 }
 
+static nui_handle focused_textbox(preview *app)
+{
+    nui_handle focused = nui_focused(app->ui);
+    nui_kind kind;
+    return nui_get_kind(app->ui, focused, &kind) == NUI_OK && kind == NUI_TEXTBOX ? focused : 0;
+}
+
 static void set_ime_rect(preview *app)
 {
-    if (nui_focused(app->ui) != app->textbox) {
+    nui_handle textbox = focused_textbox(app);
+    if (!textbox) {
         if (SDL_IsTextInputActive())
             SDL_StopTextInput();
         return;
@@ -177,7 +190,7 @@ static void set_ime_rect(preview *app)
     if (!SDL_IsTextInputActive())
         SDL_StartTextInput();
     nui_rect box;
-    if (nui_bounds(app->ui, app->textbox, &box) == NUI_OK) {
+    if (nui_bounds(app->ui, textbox, &box) == NUI_OK) {
         float x = app->canvas.scale / app->pixel_x, y = app->canvas.scale / app->pixel_y;
         SDL_Rect rect = {(int)(box.x * x), (int)(box.y * y), (int)(box.width * x), (int)(box.height * y)};
         SDL_SetTextInputRect(&rect);
@@ -186,12 +199,12 @@ static void set_ime_rect(preview *app)
 
 static int pump_ui(preview *app, const nui_input *input)
 {
-    nui_status status = nui_dispatch(app->ui, input);
+    nui_status status = app->document ? nui_document_input(app->document, input) : nui_dispatch(app->ui, input);
     /* Excess user input is bounded. An oversized insert leaves the previous text intact. */
     if (status == NUI_LIMIT)
         return 1;
     if (status != NUI_OK) {
-        fprintf(stderr, "NopenUI: giriş hatası (%u)\n", status);
+        fprintf(stderr, "NopenUI: giriş hatası (%u) %s\n", status, nui_document_error(app->document));
         return 0;
     }
     nui_event event;
@@ -281,7 +294,7 @@ static int handle_event(preview *app, const SDL_Event *event)
         }
         if (event->key.keysym.mod & KMOD_CTRL) {
             SDL_Keycode key = event->key.keysym.sym;
-            if (key == SDLK_a && nui_focused(app->ui) == app->textbox)
+            if (key == SDLK_a && focused_textbox(app))
                 return pump_ui(app, &(nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_SELECT_ALL});
             if (key == SDLK_EQUALS || key == SDLK_MINUS || key == SDLK_0) {
                 float delta = key == SDLK_EQUALS ? 0.25f : -0.25f;
@@ -347,11 +360,15 @@ static int redraw(preview *app)
     uint64_t revision = nui_revision(app->ui);
     if (!frame_pending(app))
         return 1;
-    if (!canvas_draw(&app->canvas, app->ui)) {
+    bool geometry = app->document ? canvas_draw_modern(&app->canvas, app->ui, app->width, app->height, 1, 1)
+                                  : canvas_draw(&app->canvas, app->ui);
+    if (!geometry) {
         fprintf(stderr, "NopenUI: çizim geometrisi üretilemedi\n");
         return 0;
     }
-    VkResult status = nui_vk_draw(app->renderer, app->width, app->height, app->canvas.vertices, app->canvas.count);
+    VkResult status = app->document
+        ? nui_vk_draw_shapes_v1(app->renderer, app->width, app->height, app->canvas.shapes, app->canvas.shape_count)
+        : nui_vk_draw(app->renderer, app->width, app->height, app->canvas.vertices, app->canvas.count);
     if (status == VK_SUCCESS) {
         app->painted = revision;
         app->exposed = app->recovering = 0;
@@ -428,13 +445,15 @@ int main(int argc, char **argv)
 {
     preview app = {.running = 1, .exposed = 1};
     const char *font = DEFAULT_FONT;
-    int first = 1;
+    int first = 1, document_mode = 0;
     while (first < argc && argv[first][0] == '-') {
         const char *option = argv[first++];
         if (!strcmp(option, "--hardware"))
             app.hardware_only = 1;
         else if (!strcmp(option, "--smoke"))
             app.smoke = 1;
+        else if (!strcmp(option, "--document"))
+            document_mode = 1;
         else if (!strcmp(option, "--font") && first < argc)
             font = argv[first++];
         else {
@@ -442,8 +461,9 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
     }
-    if (argc - first != 3) {
-        fprintf(stderr, "Kullanım: %s [--hardware] [--smoke] [--font DOSYA] theme.app launch.app settings.app\n", argv[0]);
+    if (argc - first != (document_mode ? 2 : 3) || (document_mode && app.smoke)) {
+        fprintf(stderr, "Kullanım: %s [--hardware] [--smoke] [--font DOSYA] theme.app launch.app settings.app\n"
+                        "          %s --document uygulama.app arayüz.nbl\n", argv[0], argv[0]);
         return EXIT_FAILURE;
     }
     SDL_SetMainReady();
@@ -463,9 +483,17 @@ int main(int argc, char **argv)
     int success = canvas_open(&app.canvas, font);
     if (!success)
         fprintf(stderr, "FreeType font yükleyemedi: %s\n", font);
-    success = success && nui_create(NUI_ABI_VERSION, &app.ui) == NUI_OK &&
-              make_tree(&app) && palette(&app) && refresh_size(&app) &&
-              bind_scripts(&app, argv[first], argv[first + 1], argv[first + 2]) && open_renderer(&app);
+    if (success && document_mode) {
+        char diagnostic[512] = "";
+        success = nui_document_open(argv[first], argv[first + 1], &app.document, diagnostic, sizeof(diagnostic)) == NUI_OK;
+        if (!success) fprintf(stderr, "%s\n", diagnostic);
+        app.ui = nui_document_ui(app.document);
+        success = success && refresh_size(&app) && open_renderer(&app);
+    } else {
+        success = success && nui_create(NUI_ABI_VERSION, &app.ui) == NUI_OK &&
+                  make_tree(&app) && palette(&app) && refresh_size(&app) &&
+                  bind_scripts(&app, argv[first], argv[first + 1], argv[first + 2]) && open_renderer(&app);
+    }
     if (success && app.smoke) {
         success = run_smoke(&app);
         if (!success)
@@ -474,7 +502,8 @@ int main(int argc, char **argv)
     if (!app.smoke) {
         while (success && app.running) {
             SDL_Event event;
-            int pending = frame_pending(&app);
+            int animated = app.document && nui_animate(app.ui, SDL_GetTicks64());
+            int pending = animated || frame_pending(&app);
             int received = pending ? SDL_WaitEventTimeout(&event, 16) : SDL_WaitEvent(&event);
             if (!received && !pending) {
                 fprintf(stderr, "SDL olay döngüsü: %s\n", SDL_GetError());
@@ -485,14 +514,17 @@ int main(int argc, char **argv)
                     success = handle_event(&app, &event);
                 } while (success && app.running && SDL_PollEvent(&event));
             }
-            if (success && app.running)
+            if (success && app.running) {
+                if (app.document) nui_animate(app.ui, SDL_GetTicks64());
                 success = redraw(&app);
+            }
         }
     }
     for (unsigned i = 0; i < sizeof(app.scripts) / sizeof(app.scripts[0]); ++i)
         nui_script_close(app.scripts[i]);
     nui_vk_destroy(app.renderer);
-    nui_destroy(app.ui);
+    if (app.document) nui_document_close(app.document);
+    else nui_destroy(app.ui);
     canvas_close(&app.canvas);
     SDL_DestroyWindow(app.window);
     SDL_Quit();

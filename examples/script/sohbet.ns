@@ -1,0 +1,19 @@
+kat "arayüz".
+Pencere oluştur Sohbet: {
+    Kutu oluştur Mesaj: {
+        "Mesaj yaz" >> metin.
+        Fiil oluştur değiş: { "Yeni mesaj" >> bu'daki metin. }
+    }
+    Liste oluştur Akış: { 180 >> yükselt. }
+    Düğme oluştur Gönder: {
+        "Gönder" >> metin.
+        Fiil oluştur tıkla: {
+            İleti: "Mesaj" >> yazı al.
+            (İleti = "") değil ise {
+                "Akış", İleti >> satır ekle.
+                "Mesaj" >> alanı temizle.
+                "Gönderildi" >> bu'daki metin.
+            }
+        }
+    }
+}

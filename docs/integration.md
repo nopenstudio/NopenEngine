@@ -47,9 +47,22 @@ Köprü `nopen_embed_register_native` ve `nopen_native_host_data` arayüzlerini 
 
 ## NopenScript v2 kütüphane bağı
 
-`make arayuz` komutu `arayüz.nbl` paketi için katı derleme yapar. Paket metin, girdi, değer ve tema çağrılarını sarar. Host, güvenilir paket yolunu `nui_script_open_library` ile açıkça kaydeder. Tıklama sırasında script mevcut izne bağlı hedefe erişir. `make test-runtime` gerçek olay, kütüphane, NPM2 ve UI zincirini sınar. NPM2 bildirimi [v2 mühür dosyası](../ui/src/nopen.ui-v2.sha256) ile doğrulanır.
+`make arayuz`, NopenScript `4f4545c9e21d5c29c31b86c5668bd8926a364039` ile `build/arayüz.nbl` paketini `--katı` modda üretir. `kat "arayüz".` ile şablonlar, miras alınan fiiller ve yerleşim/efekt sabitleri kullanılabilir. Bir uygulama üstte bir `Pencere` açar. İçindeki şablon bildirimleri otomatik olarak yerel NopenUI çocuklarına bağlanır.
 
-Şablon dağıtımı için üst akış `05c5c01ec5` sürümünde iki kapı açık. `kat "arayüz".` kaynak biçimi ayrıştırılamıyor ve `.nbl` paketi yalnızca fonksiyon dışa aktarıyor. Bu nedenle dış paketten `Kart oluştur Kartlık` gibi şablon kullanımı ve nesne içi olay kancalarının otomatik UI bağlanması doğrulanamıyor.
+`Fiil oluştur tıkla:` tıklamayı, `Fiil oluştur değiş:` giriş ve değer değişikliklerini karşılar. Olay fiilinde kendi denetiminin fiiline `bu'daki metin` gibi erişilebilir. Diğer denetimlerle adları üzerinden `yazı al`, `satır ekle` ve `alanı temizle` kullanılır. `Anahtar` ve `Çubuk` başlangıç değerini `ayarla` fiilinden alır. `Resim`, kare RGBA piksel satırlarını `İçerik` alanından alır ve 16×16 piksele kadar destekler.
+
+`NopenUI.Document` uygulamanın nesne bildirimlerinden olay ve ağaç bağlarını üretir. `Liste oluştur Ad: { … }` bildiriminde arayüz listesi ile yerleşik `Liste` veri türünü bu adım ayırır. Üretilen kaynak standart derleyiciyle `--katı` modda derlenir. `nui_document_open` doğrulanmış `.app` ve `.nbl` dosyalarını yükler. Host `nui_document_input` ile girdiyi ve `nui_document_resize` ile ekranı günceller. C11 motoru olayları işler ve pencere beklerken kare üretmez. 15 fiilli mevcut NPM2 bildirimi [v2 mühür dosyası](../ui/src/nopen.ui-v2.sha256) ile doğrulanır.
+
+Örnekleri derleyip çalıştırmak için `NOPEN_SCRIPT` değişkenini belirtilen NopenScript çalışma ağacına yöneltin.
+
+```sh
+make NOPEN_SCRIPT=../NopenScript document-apps preview
+build/nopenium-preview --document build/document-recete.app build/arayüz.nbl
+build/nopenium-preview --document build/document-sohbet.app build/arayüz.nbl
+make NOPEN_SCRIPT=../NopenScript test-document test-runtime
+```
+
+`test-document` Vulkan üzerinde gerçek girdiyi, ağaç bağlarını, iki UTF-8 Sohbet iletisini ve boşta sıfır kareyi denetler. `test-runtime` mevcut NPM2 köprüsünü sınar.
 
 ## NE-UI-005
 
