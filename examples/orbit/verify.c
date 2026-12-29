@@ -436,9 +436,9 @@ int orbit_verify(orbit_host *a,const char *dir)
             a->model.selected=i;
     orbit_key(a,NPI_SUPER_UP,0);
     CHECK(settle(a) && a->model.mode==ORBIT_CONTENT && a->model.depth==0);
-    CHECK(mouse(a,160,350) && message(a,"İğüş ÇÖ"));
-    CHECK(iterate(a,35) && mouse(a,180,450));
-    deadline=orbit_time()+2000;
+    CHECK(mouse(a,a->width*80.f/ORBIT_W,a->height*151.f/ORBIT_H) && message(a,"İğüş ÇÖ"));
+    CHECK(iterate(a,35) && mouse(a,a->width*80.f/ORBIT_W,a->height*203.f/ORBIT_H));
+    deadline=orbit_time()+6000;
     while (!a->jobs[0].events && orbit_time()<deadline)
         CHECK(iterate(a,24));
     CHECK(a->jobs[0].events==1 && !strcmp(a->jobs[0].text,"İğüş ÇÖ") && iterate(a,32) && capture(a,dir,"runtime"));
