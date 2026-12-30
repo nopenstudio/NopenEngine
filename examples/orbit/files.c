@@ -369,6 +369,23 @@ nui_rect orbit_files_item_rect(const orbit_host *a, unsigned visible)
     return shift(item_rect(a, &l, visible), box);
 }
 
+static nui_rect manage_perm_rect(const layout *l)
+{
+    float x = l->drawer.x + 16, w = l->drawer.width - 32;
+    float bottom = l->drawer.y + l->drawer.height - 16 - 36;
+    return (nui_rect){x + w - 108, bottom - 46, 108, 32};
+}
+
+nui_rect orbit_files_manage_perm_rect(const orbit_host *a)
+{
+    const orbit_files *f = &a->files;
+    if (f->selected < 0 || f->confirm || f->input == INPUT_FOLDER || f->input == INPUT_RENAME)
+        return (nui_rect){0, 0, 0, 0};
+    nui_rect box = orbit_home_dashboard(a);
+    layout l = compute(a, box);
+    return shift(manage_perm_rect(&l), box);
+}
+
 nui_rect orbit_files_action_rect(const orbit_host *a, unsigned index)
 {
     nui_rect box = orbit_home_dashboard(a);
@@ -575,8 +592,9 @@ void orbit_files_view(orbit_host *a, nui_context *ui, nui_handle root, nui_rect 
         label(ui, card, (nui_rect){x, d.y + 78, w, 20}, "Ayrıntılar için bir öğe seçin.", 12.5f, MUTED, 0);
     }
     int input_mode = f->input == INPUT_FOLDER || f->input == INPUT_RENAME;
+    int show_perm = entry && !input_mode && !f->confirm;
     float bottom = d.y + d.height - 16 - 36;
-    float extra = input_mode ? 78 : f->confirm ? 58 : 0;
+    float extra = input_mode ? 78 : f->confirm ? 58 : (show_perm ? 46 : 0);
     float preview_y = d.y + 200, preview_h = bottom - 28 - extra - preview_y;
     if (entry && entry->text && preview_h > 56) {
         label(ui, card, (nui_rect){x, preview_y, w, 16}, "Önizleme", 11, MUTED, NUI_TEXT_BOLD);
@@ -592,6 +610,15 @@ void orbit_files_view(orbit_host *a, nui_context *ui, nui_handle root, nui_rect 
                   "Önizleme yok (okunamayan içerik)", 11.5f, MUTED, 0);
         }
     }
+    if (show_perm) {
+        nui_rect manage = manage_perm_rect(&l);
+        nui_rect badge = {x, manage.y, manage.x - x - 8, manage.height};
+        orbit_ui_panel(ui, card, badge, INSET_BG, LINE, 8);
+        label(ui, card, (nui_rect){badge.x + 8, badge.y, badge.width - 16, badge.height},
+              protected_entry(a) ? "İzin: Korumalı · Kaptan" : "İzin: Kaptan tam",
+              11, protected_entry(a) ? MUTED : GOOD_INK, NUI_TEXT_FIT);
+        push(ui, card, manage, "İzinleri Yönet", 0, 1, 11.5f);
+    }
     if (input_mode) {
         label(ui, card, (nui_rect){x, bottom - 72, w, 16},
               f->input == INPUT_FOLDER ? "Yeni klasör adı" : "Yeni ad", 11, MUTED, 0);
@@ -605,7 +632,7 @@ void orbit_files_view(orbit_host *a, nui_context *ui, nui_handle root, nui_rect 
     if (f->status[0])
         label(ui, card, (nui_rect){x, bottom - 24 - extra, w, 18}, f->status, 12, f->status_good ? GOOD_INK : BAD_INK, 0);
     else if (entry && protected_entry(a) && !input_mode && !f->confirm)
-        label(ui, card, (nui_rect){x, bottom - 24, w, 18}, "Sistem klasörü · korumalı", 12, MUTED, 0);
+        label(ui, card, (nui_rect){x, bottom - 24 - extra, w, 18}, "Sistem klasörü · korumalı", 12, MUTED, 0);
     int list[ACTION_COUNT];
     unsigned n = action_list(a, list);
     for (unsigned i = 0; i < n; ++i) {
@@ -898,6 +925,16 @@ int orbit_files_click(orbit_host *a, float x, float y, uint32_t action)
             perform(a, list[i]);
             return 1;
         }
+    if (f->selected >= 0 && !f->confirm && f->input != INPUT_FOLDER && f->input != INPUT_RENAME &&
+        contains(manage_perm_rect(&l), rx, ry)) {
+        char base[MAGMA_FILES_PATH], rel[MAGMA_PERM_PATH];
+        if (current_path(a, base))
+            base[0] = 0;
+        snprintf(rel, sizeof(rel), "/%s%s%s", base, base[0] ? "/" : "", f->entry[f->selected].name);
+        a->home_room = ORBIT_ROOM_SYSTEM;
+        orbit_settings_open_system(a, rel);
+        return 1;
+    }
     if (contains(l.search, rx, ry)) {
         f->input = INPUT_SEARCH;
         f->confirm = 0;

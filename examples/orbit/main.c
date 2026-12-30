@@ -449,6 +449,17 @@ void orbit_key(orbit_host *a,uint32_t key,uint32_t mods)
         m->changed = 1;
         return;
     }
+    if (m->mode == ORBIT_COCKPIT && a->settings.locked) {
+        if (key == NPI_ENTER) {
+            a->settings.locked = 0;
+            m->changed = 1;
+        }
+        return;
+    }
+    if (m->mode == ORBIT_COCKPIT && a->settings.popover && key == NPI_ESCAPE) {
+        orbit_settings_popover_close(a);
+        return;
+    }
     if (m->mode == ORBIT_COCKPIT && orbit_files_room(a->home_room) && orbit_files_key(a, key))
         return;
     if (m->mode == ORBIT_COCKPIT && a->home_room && key == NPI_ESCAPE) {
@@ -761,6 +772,8 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         a->width=msg->a;
         a->height=msg->b;
         a->dpi = msg->c == 1250 || msg->c == 1500 ? msg->c : 1000;
+        if (msg->serial == 1)
+            orbit_settings_load_display_prefs(a);
 #ifdef NPI_CURSOR_FEATURE
         a->cursor_delegated = a->socket >= 0 &&
             !memcmp(msg->text + sizeof("damage-v1"), NPI_CURSOR_FEATURE, sizeof(NPI_CURSOR_FEATURE));
@@ -1071,6 +1084,7 @@ int main(int argc,char **argv)
     orbit_host a={.socket=socket,.signal_fd=signal_fd,.ota_watch_fd=-1,.run=1,.drag=-1,.width=NPI_DEFAULT_W,.height=NPI_DEFAULT_H,.mx=NPI_DEFAULT_W/2,.my=NPI_DEFAULT_H/2,
                   .app_path=verify?argv[3]:ASSETS "/launch.app",.task_expanded=-1};
     orbit_update_room_init(&a);
+    orbit_settings_init(&a);
     a.data_path = getenv("NOPENIUM_DATA_PATH");
     a.devtools = getenv("NOPENUI_DEVTOOLS") != NULL;
     a.canvas.pil_tasarrufu = getenv("NOPENUI_PIL_TASARRUFU") != NULL;
