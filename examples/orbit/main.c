@@ -449,6 +449,8 @@ void orbit_key(orbit_host *a,uint32_t key,uint32_t mods)
         m->changed = 1;
         return;
     }
+    if (m->mode == ORBIT_COCKPIT && orbit_files_room(a->home_room) && orbit_files_key(a, key))
+        return;
     if (m->mode == ORBIT_COCKPIT && a->home_room && key == NPI_ESCAPE) {
         a->home_room = 0;
         m->changed = 1;
@@ -791,6 +793,8 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
         if (a->model.mode==ORBIT_DECK && msg->a) {
             a->model.edge=a->model.velocity=0;
             orbit_select(&a->model,(int32_t)msg->a>0?-1:1);
+        } else if (a->model.mode==ORBIT_COCKPIT && orbit_files_room(a->home_room) && msg->a) {
+            orbit_files_wheel(a, (int32_t)msg->a);
         } else if (a->model.mode==ORBIT_COCKPIT && !a->home_room && msg->a) {
             unsigned rows = orbit_home_rows(a);
             if ((int32_t)msg->a<0 && a->note_scroll+rows<a->note_count)
@@ -816,6 +820,9 @@ int orbit_handle(orbit_host *a,const struct npi_message *msg)
             memcpy(a->command+a->command_bytes,msg->text,size+1);
             a->command_bytes+=size;
             a->model.changed=1;
+        } else if (a->model.mode == ORBIT_COCKPIT && orbit_files_room(a->home_room) &&
+                   orbit_files_text(a, msg->text, size)) {
+            break;
         } else if (a->model.mode == ORBIT_COCKPIT && a->home_editing &&
                    a->home_entry_bytes + size <= ORBIT_NOTE_BYTES) {
             memcpy(a->home_entry + a->home_entry_bytes, msg->text, size + 1);

@@ -2,15 +2,11 @@
 #include "orbit.h"
 #include "utf8.h"
 
-#include <dirent.h>
-#include <fcntl.h>
-
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <sys/utsname.h>
 
 #define INK NUI_CRIMSON_INK
 #define MUTED NUI_CRIMSON_SILVER
@@ -90,6 +86,12 @@ nui_rect orbit_home_sidebar_item(const orbit_host *a, unsigned index)
 {
     float step = sidebar_step(a);
     return (nui_rect){SIDE + 10, top(a) - 1 + NAV_TOP + index * step, sidebar(a) - 20, step};
+}
+
+nui_rect orbit_home_data_item(const orbit_host *a)
+{
+    float group_y = NAV_TOP + 7 * sidebar_step(a) + 20;
+    return (nui_rect){SIDE + 10, top(a) - 1 + group_y + 47, sidebar(a) - 20, 35};
 }
 
 static nui_rect quick_area(const orbit_host *a)
@@ -194,59 +196,48 @@ static void bar(nui_context *ui, nui_handle card, float x, float y, float w, flo
         surface(ui, card, (nui_rect){x, y, w * fminf(1, fraction), h}, NUI_CRIMSON_ACTIVE, h * .5f);
 }
 
+nui_handle orbit_ui_panel(nui_context *ui, nui_handle parent, nui_rect box, uint32_t fill, uint32_t edge, float radius)
+{
+    return panel(ui, parent, box, fill, edge, radius);
+}
+
+nui_handle orbit_ui_surface(nui_context *ui, nui_handle parent, nui_rect box, enum nui_crimson_surface type, float radius)
+{
+    return surface(ui, parent, box, type, radius);
+}
+
+void orbit_ui_text(nui_context *ui, nui_handle parent, nui_rect box, const char *label, float font, uint32_t color,
+                   uint32_t flags)
+{
+    text_style(ui, parent, box, label, font, color, flags);
+}
+
 static const char *const links[] = {
     "Ev", "Güncelleme Odası", "Belgeler", "Fotoğraflar", "İndirilenler", "Müzik", "Videolar"
 };
 static const char *const quick[] = {"Odak Modu", "Ekran Ayarları", "Sistem Ayarları", "Güncellemeler"};
 
-enum { HOME_UPDATES = 1, HOME_DOCUMENTS = 2, HOME_FILES_LAST = 6, HOME_DISPLAY = 7, HOME_SYSTEM = 8 };
+enum { HOME_UPDATES = ORBIT_ROOM_UPDATES, HOME_DISPLAY = 7, HOME_SYSTEM = 8 };
 
 static void open_room(orbit_host *a, unsigned room)
 {
     a->home_room = room;
     a->home_editing = 0;
     a->shimmer_duration = a->burst.duration = 0;
-    a->home_files = 0;
     a->model.changed = 1;
     if (room == HOME_UPDATES) {
         orbit_update_room_open(a);
         return;
     }
-    if (!a->data_path || room < HOME_DOCUMENTS || room > HOME_FILES_LAST)
-        return;
-    const char *folders[] = {"Belgeler", "Fotoğraflar", "İndirilenler", "Müzik", "Videolar"};
-    int disk = open(a->data_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (disk < 0)
-        return;
-    int user = openat(disk, "user-2100", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    close(disk);
-    if (user < 0)
-        return;
-    int fd = openat(user, folders[room - HOME_DOCUMENTS], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    close(user);
-    if (fd < 0)
-        return;
-    DIR *folder = fdopendir(fd);
-    if (!folder) {
-        close(fd);
-        return;
-    }
-    struct dirent *entry;
-    while (a->home_files < sizeof(a->home_file) / sizeof(*a->home_file) && (entry = readdir(folder))) {
-        size_t length = strlen(entry->d_name);
-        if (*entry->d_name != '.' && length < sizeof(*a->home_file) &&
-            nui_utf8_line(entry->d_name, (uint32_t)length))
-            memcpy(a->home_file[a->home_files++], entry->d_name, length + 1);
-    }
-    closedir(folder);
+    if (orbit_files_room(room))
+        orbit_files_open(a, room);
 }
 
 static void room_view(orbit_host *a, nui_context *ui, nui_handle root)
 {
     nui_rect box = dashboard(a);
     nui_handle view = surface(ui, root, box, NUI_CRIMSON_PANEL, 15);
-    const char *title = a->home_room <= HOME_FILES_LAST ? links[a->home_room] :
-                        a->home_room == HOME_DISPLAY ? "Ekran Ayarları" : "Sistem Ayarları";
+    const char *title = a->home_room == HOME_DISPLAY ? "Ekran Ayarları" : "Sistem Ayarları";
     text_style(ui, view, (nui_rect){18, 14, box.width - 100, 34}, title, 19, INK, NUI_TEXT_BOLD);
     panel(ui, view, (nui_rect){box.width - 75, 16, 58, 28}, LINE, 0, 7);
     text(ui, view, box.width - 63, 16, 40, 28, "Geri", 13, INK);
@@ -260,20 +251,6 @@ static void room_view(orbit_host *a, nui_context *ui, nui_handle root)
     } else if (a->home_room == HOME_SYSTEM) {
         panel(ui, view, (nui_rect){18, 107, 218, 35}, LINE, 0, 7);
         text(ui, view, 28, 107, 208, 35, a->devtools ? "DevTools açık" : "DevTools kapalı", 13, INK);
-    } else if (a->home_room == HOME_UPDATES) {
-        struct utsname info;
-        if (!uname(&info)) {
-            snprintf(details, sizeof(details), "Çekirdek   %.64s", info.release);
-            text(ui, view, 18, 65, box.width - 32, 28, details, 14, INK);
-        }
-        text(ui, view, 18, 106, box.width - 32, 29, "Güncelleme yönetimi · Üs", 13, MUTED);
-    } else if (!a->home_files) {
-        text(ui, view, 18, 65, box.width - 32, 28, a->storage.total ? "Klasör boş veya erişilemiyor" : "NOPEN_DATA bağlı değil",
-             13, MUTED);
-    } else {
-        unsigned rows = (unsigned)((box.height - 70) / 26);
-        for (unsigned i = 0; i < a->home_files && i < rows; ++i)
-            text(ui, view, 18, 62 + i * 26, box.width - 34, 26, a->home_file[i], 13, INK);
     }
 }
 
@@ -315,14 +292,15 @@ static void navigation(orbit_host *a, nui_context *ui, nui_handle root)
     divider(ui, nav, 22, group_y, w - 44);
     text_style(ui, nav, (nui_rect){22, group_y + 14, w - 44, 28}, "Diskler", 15, MUTED, NUI_TEXT_BOLD);
     char free_space[48];
+    uint64_t avail = a->storage.total > a->storage.used ? a->storage.total - a->storage.used : 0;
     if (!a->storage.total)
         snprintf(free_space, sizeof(free_space), "NOPEN_DATA");
-    else if (a->storage.total < UINT64_C(1073741824))
-        snprintf(free_space, sizeof(free_space), "NOPEN_DATA  (%.0f MiB boş)",
-                 (a->storage.total - a->storage.used) / 1048576.0);
+    else if (avail < UINT64_C(1073741824))
+        snprintf(free_space, sizeof(free_space), "NOPEN_DATA (%.0f MiB boş)", avail / 1048576.0);
     else
-        snprintf(free_space, sizeof(free_space), "NOPEN_DATA  (%.0f GiB boş)",
-                 (a->storage.total - a->storage.used) / 1073741824.0);
+        snprintf(free_space, sizeof(free_space), "NOPEN_DATA (%.1f GiB boş)", avail / 1073741824.0);
+    if (a->home_room == ORBIT_ROOM_DATA)
+        surface(ui, nav, (nui_rect){10, group_y + 47, w - 20, 35}, NUI_CRIMSON_ACTIVE, 10);
     text_style(ui, nav, (nui_rect){NAV_TEXT, group_y + 50, w - NAV_TEXT - CARD_PAD, 29},
                free_space, w < 200 ? 11 : 12, INK, NUI_TEXT_FIT);
 }
@@ -480,7 +458,12 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
     const nui_rect brand = {73, 0, 145, 41};
     const float tray = fminf(408, w * .44f);
     const nui_rect idle = {w - tray, 6, 108, 30};
-    text_style(ui, root, brand, "NopenOS  |  Ev", 17, INK, NUI_TEXT_BOLD | NUI_TEXT_FIT);
+    char heading_text[48];
+    snprintf(heading_text, sizeof(heading_text), "NopenOS  |  %s",
+             a->home_room == HOME_DISPLAY ? "Ekran Ayarları" : a->home_room == HOME_SYSTEM ? "Sistem Ayarları" :
+             orbit_files_title(a->home_room));
+    text_style(ui, root, (nui_rect){brand.x, brand.y, 300, brand.height}, heading_text, 17, INK,
+               NUI_TEXT_BOLD | NUI_TEXT_FIT);
     panel(ui, root, idle, 0x1a1d26ffu, LINE, 15);
     text_style(ui, root, idle,
                (a->burst.duration || a->shimmer_duration || orbit_update_room_busy(a))
@@ -496,6 +479,8 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
     navigation(a, ui, root);
     if (a->home_room == HOME_UPDATES) {
         orbit_update_room(a, ui, root, dashboard(a));
+    } else if (orbit_files_room(a->home_room)) {
+        orbit_files_view(a, ui, root, dashboard(a));
     } else if (a->home_room) {
         room_view(a, ui, root);
     } else {
@@ -561,7 +546,10 @@ static void icons(orbit_host *a, nui_rect screen)
     for (unsigned i = 0; i < sizeof(nav) / sizeof(*nav); ++i)
         canvas_icon(c, screen, nav[i], SIDE + CARD_PAD + 4, y + i * step + (step - ICON_SIZE) * .5f, ICON_SIZE,
                     i == a->home_room ? INK : MUTED);
-    canvas_icon(c, screen, NUI_ICON_DRIVE, SIDE + CARD_PAD + 4, y + 7 * step + 74, ICON_SIZE, MUTED);
+    canvas_icon(c, screen, NUI_ICON_DRIVE, SIDE + CARD_PAD + 4, y + 7 * step + 74, ICON_SIZE,
+                a->home_room == ORBIT_ROOM_DATA ? INK : MUTED);
+    if (orbit_files_room(a->home_room))
+        orbit_files_icons(a, screen);
     if (a->home_room)
         return;
     const nui_rect boxes[] = {hardware_box(a), orbit_home_list(a), lower_card(a, 0), lower_card(a, 1), lower_card(a, 2)};
@@ -688,8 +676,14 @@ int orbit_home_click(orbit_host *a, float x, float y, uint32_t action)
         open_room(a, (unsigned)((y - top(a) + 1 - NAV_TOP) / step));
         return 1;
     }
+    if (action == NPI_UP && contains(orbit_home_data_item(a), x, y)) {
+        open_room(a, ORBIT_ROOM_DATA);
+        return 1;
+    }
     if (a->home_room == HOME_UPDATES)
         return orbit_update_room_click(a, dashboard(a), x, y, action);
+    if (orbit_files_room(a->home_room))
+        return orbit_files_click(a, x, y, action);
     if (a->home_room) {
         nui_rect area = dashboard(a);
         if (action == NPI_UP && y >= area.y + 16 && y <= area.y + 44 && x >= area.x + area.width - 75)
