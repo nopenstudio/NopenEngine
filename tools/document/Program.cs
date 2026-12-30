@@ -21,7 +21,7 @@ try
     if (windows.Length != 1)
         throw new ArgumentException("Bir arayüz uygulaması bir üst Pencere oluşturur.");
 
-    var nodes = new List<(uint Id, uint Parent, string Path, V07ObjectDeclStmt Decl, bool Click, bool Change, string? ConfirmAction)>();
+    var nodes = new List<(uint Id, uint Parent, string Path, V07ObjectDeclStmt Decl, bool Click, bool Change, bool Submit, string? ConfirmAction)>();
     Add(windows[0], "", 0, 0);
     // The v2 compiler reserves Liste for the data type. In a document's
     // block declaration, qualify the UI meaning with its prototype name.
@@ -42,12 +42,14 @@ try
     {
         if (node.Click)
             output.AppendLine($"((>> olay seç) = {node.Id * 2}) ise {{ {node.ConfirmAction ?? $">> {node.Path}'daki tıkla."} }}");
+        if (node.Submit)
+            output.AppendLine($"((>> olay seç) = {129 + node.Id}) ise {{ >> {node.Path}'daki gönder. }}");
         if (node.Change)
             output.AppendLine($"((>> olay seç) = {node.Id * 2 + 1}) ise {{ >> {node.Path}'daki değiş. }}");
     }
     foreach (var node in nodes)
     {
-        var events = (node.Click ? 1 : 0) | (node.Change ? 2 : 0);
+        var events = (node.Click ? 1 : 0) | (node.Change ? 2 : 0) | (node.Submit ? 4 : 0);
         output.AppendLine($"{node.Parent}, {events}, {Quote(node.Decl.RawName)} >> {node.Path}'daki sahnele.");
     }
     File.WriteAllText(args[2], output.ToString(), new UTF8Encoding(false));
@@ -84,7 +86,7 @@ try
             action = hooks!.Contains(handler) ? $">> {dialog}'daki {handler}. " : "";
             action += $">> {dialog}'daki kapat.";
         }
-        nodes.Add((id, parent, path, node, action is not null || verbs.Contains("tıkla"), verbs.Contains("değiş"), action));
+        nodes.Add((id, parent, path, node, action is not null || verbs.Contains("tıkla"), verbs.Contains("değiş"), verbs.Contains("gönder"), action));
         if (Inheritance(node).Any(name => name is "Onay Kutusu Diyaloğu" or "Modal Pencere"))
         {
             dialog = path;

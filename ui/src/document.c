@@ -1237,7 +1237,7 @@ static nui_status run_event(nui_document *document, uint32_t id, uint32_t change
     document->input_override = scalar;
     document->input_node = id;
     document->input_value = value;
-    nui_status status = evaluate(document, id * 2 + change);
+    nui_status status = evaluate(document, change == 2 ? 2 * NODE_LIMIT + id + 1 : id * 2 + change);
     document->input_override = false;
     if (status != NUI_OK && scalar) update_value(document, node, &node->props);
     return status;
@@ -1269,7 +1269,8 @@ nui_status nui_document_input(nui_document *document, const nui_input *input)
     if (status != NUI_OK) return status;
     nui_event event;
     while (nui_poll(document->ui, &event) == NUI_OK) {
-        if (event.kind != NUI_CLICK && event.kind != NUI_CHANGED && event.kind != NUI_VALUE_CHANGED) continue;
+        if (event.kind != NUI_CLICK && event.kind != NUI_CHANGED &&
+            event.kind != NUI_VALUE_CHANGED && event.kind != NUI_SUBMIT) continue;
         uint32_t selection = document->select;
         if (selection && event.kind == NUI_CLICK) {
             const component *list = &document->nodes[selection];
@@ -1286,7 +1287,7 @@ nui_status nui_document_input(nui_document *document, const nui_input *input)
             if (node->control != event.source) continue;
             if (node->props.kind == SELECT && event.kind == NUI_CLICK && node->row_count)
                 status = choose_popup(document, i);
-            uint32_t change = event.kind != NUI_CLICK;
+            uint32_t change = event.kind == NUI_SUBMIT ? 2u : event.kind != NUI_CLICK;
             bool scalar = event.kind == NUI_VALUE_CHANGED && scalar_control(node->props.kind);
             if (status == NUI_OK)
                 status = run_event(document, i, change, scalar, scalar ? input_value(document, node) : 0);

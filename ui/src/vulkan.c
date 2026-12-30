@@ -1143,7 +1143,11 @@ static VkResult record(nui_vk *vk, uint32_t image, uint32_t count, VkRect2D scis
 static uint64_t nanoseconds(void)
 {
     struct timespec now;
+#ifdef __ANDROID__
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+#else
     if (!timespec_get(&now, TIME_UTC))
+#endif
         return 0;
     return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
 }
