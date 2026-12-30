@@ -29,10 +29,15 @@ static float height(const orbit_host *a) { return a->height / orbit_ui_scale(a);
 static float top(const orbit_host *a) { return roundf(height(a) * 84 / 720); }
 static float sidebar(const orbit_host *a) { return fminf(252, width(a) * .20f); }
 
-static nui_rect dashboard(const orbit_host *a)
+nui_rect orbit_home_dashboard(const orbit_host *a)
 {
     float x = SIDE + sidebar(a) + GAP;
     return (nui_rect){x, top(a), width(a) - x - SIDE, roundf(height(a) * 473 / 720)};
+}
+
+static nui_rect dashboard(const orbit_host *a)
+{
+    return orbit_home_dashboard(a);
 }
 
 static float top_height(const orbit_host *a)
@@ -81,6 +86,12 @@ static float sidebar_step(const orbit_host *a)
     return fminf(39, (dashboard(a).height - NAV_TOP - 106) / 7);
 }
 
+nui_rect orbit_home_sidebar_item(const orbit_host *a, unsigned index)
+{
+    float step = sidebar_step(a);
+    return (nui_rect){SIDE + 10, top(a) - 1 + NAV_TOP + index * step, sidebar(a) - 20, step};
+}
+
 static nui_rect quick_area(const orbit_host *a)
 {
     nui_rect box = lower_card(a, 2);
@@ -93,6 +104,11 @@ static nui_rect quick_button(const orbit_host *a, unsigned index)
     nui_rect box = quick_area(a);
     float w = (box.width - QUICK_GAP) * .5f, h = (box.height - QUICK_GAP) * .5f;
     return (nui_rect){box.x + (index % 2) * (w + QUICK_GAP), box.y + (index / 2) * (h + QUICK_GAP), w, h};
+}
+
+nui_rect orbit_home_quick_item(const orbit_host *a, unsigned index)
+{
+    return quick_button(a, index);
 }
 
 static int contains(nui_rect box, float x, float y)
@@ -191,6 +207,11 @@ static void open_room(orbit_host *a, unsigned room)
     a->home_editing = 0;
     a->shimmer_duration = a->burst.duration = 0;
     a->home_files = 0;
+    a->model.changed = 1;
+    if (room == HOME_UPDATES) {
+        orbit_update_room_open(a);
+        return;
+    }
     if (!a->data_path || room < HOME_DOCUMENTS || room > HOME_FILES_LAST)
         return;
     const char *folders[] = {"Belgeler", "Fotoğraflar", "İndirilenler", "Müzik", "Videolar"};
@@ -461,7 +482,9 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
     const nui_rect idle = {w - tray, 6, 108, 30};
     text_style(ui, root, brand, "NopenOS  |  Ev", 17, INK, NUI_TEXT_BOLD | NUI_TEXT_FIT);
     panel(ui, root, idle, 0x1a1d26ffu, LINE, 15);
-    text_style(ui, root, idle, (a->burst.duration || a->shimmer_duration) ? "Etkin" : "Boşta · 0 FPS",
+    text_style(ui, root, idle,
+               (a->burst.duration || a->shimmer_duration || orbit_update_room_busy(a))
+                   ? "Etkin" : "Boşta · 0 FPS",
                12, 0xc8cfddffu, NUI_TEXT_CENTER);
     char battery[12];
     if (a->battery_percent == MAGMA_ORBIT_UNKNOWN)
@@ -471,7 +494,9 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
     text(ui, root, w - 108, 0, 43, 42, battery, 14, INK);
     panel(ui, root, (nui_rect){w - 59, 12, 1, 19}, LINE, 0, 0);
     navigation(a, ui, root);
-    if (a->home_room) {
+    if (a->home_room == HOME_UPDATES) {
+        orbit_update_room(a, ui, root, dashboard(a));
+    } else if (a->home_room) {
         room_view(a, ui, root);
     } else {
         hardware(a, ui, root);
@@ -581,6 +606,8 @@ void orbit_home_effects(orbit_host *a)
         canvas_sparkline(c, (nui_rect){(graph.x + 16)*s, (graph.y + 66)*s, (graph.width - 32)*s,
                                      fmaxf(6, graph.height - 78)*s}, a->cpu_history, 32, RED);
     icons(a, screen);
+    if (a->home_room == HOME_UPDATES)
+        orbit_update_room_effects(a, dashboard(a));
     nui_rect dock = orbit_dock_bounds(a);
     canvas_glow(c, (nui_rect){(dock.x + 25)*s, (dock.y + dock.height)*s, (dock.width - 50)*s, 1},
                 (nui_rect){0,(dock.y + dock.height)*s,a->width,11*s}, c->pil_tasarrufu ? 2 : 4, 0xe5192658u);
@@ -601,7 +628,7 @@ void orbit_home_effects(orbit_host *a)
         canvas_fill(c, header, (nui_rect){0, 0, a->width, a->height}, 5, 0x182331ffu);
         char line[128];
         snprintf(line, sizeof(line), "%u çizim  ·  %.3f ms  ·  %s", nui_vk_draw_calls(a->vk),
-                 a->layout_ms, (a->burst.duration || a->shimmer_duration) ? "Etkin" : "Boşta · 0 FPS");
+                 a->layout_ms, (a->burst.duration || a->shimmer_duration || orbit_update_room_busy(a)) ? "Etkin" : "Boşta · 0 FPS");
         header.x += 10;
         canvas_hud_text(c, header, line, 0xc5eff7ffu);
     }
@@ -613,7 +640,8 @@ void orbit_home_sample(orbit_host *a)
     if (sample != a->cpu_history[31]) {
         memmove(a->cpu_history, a->cpu_history + 1, 31 * sizeof(*a->cpu_history));
         a->cpu_history[31] = sample;
-        a->model.changed = 1;
+        if (!a->home_room)
+            a->model.changed = 1;
     }
     magma_orbit_storage storage = {0};
     magma_orbit_storage_read(a->data_path, &storage);
@@ -660,6 +688,8 @@ int orbit_home_click(orbit_host *a, float x, float y, uint32_t action)
         open_room(a, (unsigned)((y - top(a) + 1 - NAV_TOP) / step));
         return 1;
     }
+    if (a->home_room == HOME_UPDATES)
+        return orbit_update_room_click(a, dashboard(a), x, y, action);
     if (a->home_room) {
         nui_rect area = dashboard(a);
         if (action == NPI_UP && y >= area.y + 16 && y <= area.y + 44 && x >= area.x + area.width - 75)

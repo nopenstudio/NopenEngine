@@ -175,6 +175,108 @@ static int damage_test(orbit_host *a, int graph)
     return ok && draws == 1 && gpu.loaded && percentage>0 && percentage<15 && composed.width && !mismatches;
 }
 
+static int update_progress_damage_test(orbit_host *a)
+{
+    size_t bytes = (size_t)a->width * a->height * 4;
+    uint32_t *partial = malloc(bytes);
+    if (!partial)
+        return 0;
+    const uint64_t telemetry_due = a->telemetry_due;
+    a->telemetry_due = UINT64_MAX;
+    a->ota.state = MAGMA_OTA_STATE_DOWNLOADING;
+    a->ota.progress_done = 320;
+    a->ota.progress_total = 1000;
+    a->ota.progress_percent = 32;
+    a->model.changed = 1;
+    int ok = iterate(a, 45);
+    a->ota.progress_done = 680;
+    a->ota.progress_percent = 68;
+    a->model.changed = 1;
+    ok = ok && iterate(a, 45);
+    nui_vk_damage_v1 gpu = a->gpu_damage;
+    struct npi_damage composed = a->damage;
+    unsigned draws = nui_vk_draw_calls(a->vk);
+    memcpy(partial, a->image, bytes);
+    a->reference_full = 1;
+    ok = ok && orbit_canvas(a);
+    a->reference_full = 0;
+    a->telemetry_due = telemetry_due;
+    size_t mismatches = 0;
+    for (size_t i = 0; i < bytes / 4; ++i)
+        mismatches += partial[i] != a->image[i];
+    free(partial);
+    double percentage = 100.0 * gpu.rect.extent.width * gpu.rect.extent.height / (a->width * a->height);
+    printf("DAMAGE update-progress GPU x=%d y=%d %ux%u area=%.4f%% LOAD_OP_%s, KMS rect %u,%u %ux%u, pixel_diff=%zu draw_calls=%u\n",
+           gpu.rect.offset.x, gpu.rect.offset.y, gpu.rect.extent.width, gpu.rect.extent.height,
+           percentage, gpu.loaded ? "LOAD" : "CLEAR", composed.x, composed.y, composed.width, composed.height,
+           mismatches, draws);
+    return ok && draws == 1 && gpu.loaded && percentage > 0 && percentage < 15 && composed.width && !mismatches;
+}
+
+static int update_room_test(orbit_host *a, const char *dir)
+{
+    const float s = orbit_ui_scale(a);
+    const float saved_cpu = a->cpu_history[31];
+    const unsigned saved_notes = a->note_count;
+
+    /* 1. Enter Güncelleme Odası from Ev via Hızlı İşlemler -> Güncellemeler */
+    nui_rect quick_upd = orbit_home_quick_item(a, 3);
+    CHECK(mouse(a, (quick_upd.x + quick_upd.width * .5f) * s, (quick_upd.y + quick_upd.height * .5f) * s));
+    CHECK(a->home_room == 1);
+    CHECK(iterate(a, 45) && capture(a, dir, "update-room-idle"));
+
+    /* 2. Measure idle >=300ms 0 FPS */
+    uint64_t baseline = a->frames, stamp = orbit_time();
+    a->telemetry_due = stamp + 1000;
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE update-room ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
+
+    /* 3. Progress bar partial refresh: LOAD_OP_LOAD + pixel_diff=0 */
+    CHECK(update_progress_damage_test(a));
+
+    /* 4. Verified candidate state + 0 FPS idle after completion */
+    a->ota.state = MAGMA_OTA_STATE_READY;
+    a->ota.ed25519_verified = 1;
+    a->ota.sha256_verified = 1;
+    a->ota.candidate_ready = 1;
+    a->ota.can_rollback = 1;
+    a->ota.passive_status = MAGMA_OTA_PASSIVE_PROTECTED;
+    snprintf(a->ota.candidate_version, sizeof(a->ota.candidate_version), "2.0.0");
+    a->ota.candidate_size = 25794969u;
+    snprintf(a->ota.candidate_published, sizeof(a->ota.candidate_published), "2026-12-30T12:00:00Z");
+    snprintf(a->ota.candidate_notes, sizeof(a->ota.candidate_notes),
+             "Güncelleme Odası Magma A/B IPC bağlantısı.\n"
+             "Ed25519 ve SHA-256 doğrulama rozetleri eklendi.\n"
+             "Kısmi yenileme ile 0 FPS boşta çalışma korundu.");
+    snprintf(a->ota.logs[0], MAGMA_OTA_LOG_LINE, "Yuva A (1.0.0) aktif ve sağlıklı");
+    snprintf(a->ota.logs[1], MAGMA_OTA_LOG_LINE, "Ed25519 imza doğrulandı");
+    snprintf(a->ota.logs[2], MAGMA_OTA_LOG_LINE, "Paket SHA-256 özeti doğrulandı");
+    snprintf(a->ota.logs[3], MAGMA_OTA_LOG_LINE, "Aday sürüm pasif yuvaya kuruluma hazır");
+    a->ota.log_count = 4;
+    a->model.changed = 1;
+    CHECK(iterate(a, 45) && capture(a, dir, "update-room-verified"));
+    baseline = a->frames;
+    stamp = orbit_time();
+    a->telemetry_due = stamp + 1000;
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE update-room-verified ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
+
+    /* 5. Return to Ev via sidebar and verify state preserved; re-enter via sidebar */
+    nui_rect ev_tab = orbit_home_sidebar_item(a, 0);
+    nui_rect upd_tab = orbit_home_sidebar_item(a, 1);
+    CHECK(mouse(a, (ev_tab.x + ev_tab.width * .5f) * s, (ev_tab.y + ev_tab.height * .5f) * s));
+    CHECK(a->home_room == 0 && a->note_count == saved_notes && a->cpu_history[31] == saved_cpu);
+    CHECK(mouse(a, (upd_tab.x + upd_tab.width * .5f) * s, (upd_tab.y + upd_tab.height * .5f) * s));
+    CHECK(a->home_room == 1);
+    CHECK(mouse(a, (ev_tab.x + ev_tab.width * .5f) * s, (ev_tab.y + ev_tab.height * .5f) * s));
+    CHECK(a->home_room == 0);
+    orbit_update_room_init(a);
+    puts("PASS Ev <-> Güncelleme Odası navigation, state preservation, 0 FPS idle and progress LOAD_OP_LOAD");
+    return 1;
+}
+
 static int group_test(orbit_host *a,int slot)
 {
     int alive[2],started[2];
@@ -250,6 +352,7 @@ int orbit_verify(orbit_host *a,const char *dir)
     a->cpu_history[31] = .73f;
     a->model.changed = 1;
     CHECK(iterate(a, 35));
+    CHECK(update_room_test(a, dir));
     orbit_key(a, NPI_F12, 0);
     CHECK(iterate(a, 30) && capture(a, dir, "devtools"));
     orbit_key(a, NPI_F12, 0);
