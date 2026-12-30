@@ -1,39 +1,33 @@
-# NopenUI · NE-UI-001
+# NopenEngine
 
-NopenUI, Nopen Engine içindeki C11 arayüz modülüdür. Panel, Stack, Grid, Text, Button ve TextBox denetimleri için measure/arrange yerleşimi, yeniden çizim sürümü, klavye odağı, UTF-8 girişi ve temalar sağlar. Vulkan çizim arka ucu ile NopenScript köprüsü ayrı hedeflerdir.
+NopenEngine, NopenOS ile çalışan C11 arayüz ve Vulkan çizim motorudur. NopenUI; yerleşim, klavye odağı, UTF-8 girişi, tema, analitik SDF simgeleri ve kısmi yenileme sağlar. NopenScript uygulamaları `arayüz.nbl` ile pencere, ayar sayfası, dosya gezgini, form ve durum paneli tanımlayabilir.
 
-**Nopenium UI Preview** sistem çubuğunu, uygulama başlatıcıyı ve metin girişini bir SDL2 geliştirme penceresinde gösterir. `Tema değiştir`, `Notlar` ve `Ayarlar` düğmeleri derlenmiş NopenScript paketlerini çalıştırır. `Notlar`, metin kutusunun içeriğini durum satırına yazar. Tab ve Shift+Tab ile odak değişir. Ctrl+= ve Ctrl+- ile ölçek değiştirilir, Ctrl+0 otomatik DPI'ya döner. Esc pencereyi kapatır.
+## Önce hangi yolu izlemeli?
 
-## Derleme
+| İş | Başlangıç |
+| --- | --- |
+| İlk NopenScript penceresini yazmak, derlemek ve açmak | [`arayüz.nbl` kullanım kılavuzu](docs/arayuz-kullanim.md) |
+| Bileşenleri, fiilleri ve tema sabitlerini seçmek | [Şablon başvurusu](docs/arayuz-sablonlari.md) |
+| 1920×1080 Ev ekranını NopenOS ile QEMU'da çalıştırmak | [Nopenium Yörünge kılavuzu](https://github.com/nopenstudio/nopenos/blob/main/docs/nopenium/orbit.md) |
+| C11 veya Vulkan üzerinden arayüz gömmek | [Modern C arayüzü](docs/modern-v1.md) · [Runtime köprüsü](docs/integration.md) · [Vektör simge ABI'si](docs/icon-path-v1.md) |
 
-Grafik gerektirmeyen çekirdek için C11 derleyicisi ve GNU Make 4.3 veya üstü yeterlidir.
+## Linux üzerinde hızlı başlangıç
 
-```sh
-make all test
-```
-
-Önizleme için Linux Vulkan loader ve sürücüsü, Vulkan başlıkları, SDL2 ≥ 2.0.22, FreeType 2, DejaVu Sans, pkg-config, glslang, Python ≥ 3.10, .NET SDK 10 ve ayrı bir NopenScript checkout'u gerekir. Debian paketleri arasında `libvulkan-dev`, `libsdl2-dev`, `libfreetype-dev`, `fonts-dejavu-core` ve `glslang-tools` bulunur. Derleme, NopenScript çalışma ağacının dışındaki `build/` dizinine yazar.
+Çekirdek için C11 derleyicisi ve GNU Make 4.3+ yeterlidir. SDL önizlemesi için ayrıca .NET SDK 10, Python 3.10+, pkg-config, glslang, SDL2 2.0.22+, FreeType, DejaVu Sans, Vulkan geliştirme dosyaları ve Vulkan sürücüsü gerekir. Debian'da ilgili paketler arasında `libsdl2-dev`, `libfreetype-dev`, `fonts-dejavu-core`, `libvulkan-dev`, `mesa-vulkan-drivers` ve `glslang-tools` bulunur. Grafik cihazı olmayan Linux sistemlerinde Mesa lavapipe kullanılabilir.
 
 ```sh
 git clone https://github.com/nopenstudio/NopenScript.git ../NopenScript
-git -C ../NopenScript checkout --detach b9e8a447a0871559ac4b7f6bdb59d6b2d75f1495
-make test-runtime preview NOPEN_SCRIPT=../NopenScript
-make run NOPEN_SCRIPT=../NopenScript
+git -C ../NopenScript checkout --detach 4f4545c9e21d5c29c31b86c5668bd8926a364039
+make -j2 preview document-apps
+build/nopenium-preview --document build/document-ayarlar.app build/arayüz.nbl
 ```
 
-`make smoke PREVIEW_ARGS=--hardware` ayrık veya entegre fiziksel Vulkan cihazı gerektirir. `make smoke` yazılım sürücüsüyle de çalışabilir. Özel bir font için `PREVIEW_ARGS='--font /yol/font.ttf'` kullanılabilir.
+`NOPEN_SCRIPT=/yol/NopenScript` ve `BUILD=/yol/çıktı` ile dizinleri seçebilirsiniz. `make test test-modern test-templates test-icons test-readback` çekirdek, gerçek belge uygulamaları ve Vulkan geri okumasını sınar. [Doğrulama kapsamı](docs/verification.md)
 
-- [Nopenium ve Runtime entegrasyon sözleşmesi](docs/integration.md)
-- [Test sonuçları ve açık kabul maddeleri](docs/verification.md)
+`make run` önceki sistem çubuğu ve Notlar önizlemesini açar. `make showcase` modern ayar vitrininin ayrı hedefidir. SDL önizlemesinde Tab ve Shift+Tab odak değiştirir. Ctrl+=, Ctrl+- ve Ctrl+0 DPI ölçeğini yönetir. Belge kipinde Esc seçimi veya modalı kapatır. Pencereyi kapatmak için pencere yöneticisini kullanın.
 
-## Yerel Nopenium hedefi
+## Sürüm ve lisans
 
-NopenOS konuk imajı, ayrı `native` hedefini kullanır.
-[Yerel istemci, derleme ve testler](docs/native-nopenium.md) ·
+Sürüm sayfası her kayıt için desteklenen kaynak revizyonunu ve dağıtım kapsamını listeler. [NopenEngine Releases](https://github.com/nopenstudio/NopenEngine/releases)
+
 [Lisans durumu](LICENSE.md) · [Üçüncü taraf lisans kaydı](docs/third-party.md)
-
-## Nopenium Ayarlar & Notlar Vitrin
-
-Modern tasarım token’ları, Vulkan SDF katmanı, C11 animasyon saati ve gerçek
-NopenScript bağları `make showcase` ile derlenir.
-[NE-UI-003 sözleşmesi, çalıştırma ve doğrulama](docs/modern-v1.md).

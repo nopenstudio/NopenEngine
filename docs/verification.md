@@ -1,4 +1,8 @@
-# NE-UI-001 doğrulama
+# NopenEngine doğrulaması
+
+Güncel belge şablonları, NopenScript v2, sonlu hareket ve Ev logosu için [NE-UI-007 doğrulaması](https://github.com/nopenstudio/NopenEngine/pull/14) ve [main CI kaydı](https://github.com/nopenstudio/NopenEngine/actions/runs/52615073920) geçerlidir. `make test-templates` Reçete, Sohbet, Ayarlar ve Dosyalar uygulamalarını gerçek C11 Runtime üzerinde çalıştırır. Ayrı süreçlerdeki Vulkan ve sanitizer sonuçları CI kaydında yer alır. Salt okunur paketleme, 1920×1080 QEMU ve SIPAHI-001 için [NopenOS kılavuzuna](https://github.com/nopenstudio/nopenos/blob/main/docs/nopenium/orbit.md) bakın.
+
+## Tarihsel NE-UI-001 doğrulaması
 
 | Kontrol | Sonuç |
 | --- | --- |
