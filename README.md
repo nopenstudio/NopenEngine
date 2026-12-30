@@ -30,4 +30,4 @@ build/nopenium-preview --document build/document-ayarlar.app build/arayüz.nbl
 
 Sürüm sayfası her kayıt için desteklenen kaynak revizyonunu ve dağıtım kapsamını listeler. [NopenEngine Releases](https://github.com/nopenstudio/NopenEngine/releases)
 
-[Lisans durumu](LICENSE.md) · [Üçüncü taraf lisans kaydı](docs/third-party.md)
+NopenEngine kaynakları [Apache-2.0](LICENSE) ile lisanslanır. [Telif bildirimi](NOTICE) · [Üçüncü taraf lisans kaydı](docs/third-party.md)
