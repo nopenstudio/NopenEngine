@@ -59,14 +59,15 @@ jobs:
           repository: freetype/freetype
           ref: 42608f77f20749dd6ddc9e0536788eaad70ea4b5
           path: toolchain/freetype
+      - uses: android-actions/setup-android@v3
       - name: Install Android build tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq glslang-tools ninja-build
           sdkmanager 'ndk;27.2.12479018'
+          printf 'ANDROID_NDK_HOME=%s/ndk/27.2.12479018\n' "$ANDROID_HOME" >> "$GITHUB_ENV"
       - name: Link Android Vulkan surface on both ABIs
         run: android/verify-build.sh
         env:
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
           NOPEN_SCRIPT: ${{ github.workspace }}/toolchain/NopenScript
           FREETYPE_SOURCE: ${{ github.workspace }}/toolchain/freetype
