@@ -1104,7 +1104,8 @@ static nui_status open_document(nui_document **out)
     }
     if (status == NUI_OK) {
         nopen_embed_set_limits(document->runtime, 60000, 4u * 1024u * 1024u, 64);
-        if (!nopen_embed_register_native(document->runtime, "nopen.ui.tree", &module, document))
+        if (!nopen_embed_allow_policy(document->runtime, "ne", "ekran", 1) ||
+            !nopen_embed_register_native(document->runtime, "nopen.ui.tree", &module, document))
             status = NUI_RUNTIME_ERROR;
     }
     *out = document;
