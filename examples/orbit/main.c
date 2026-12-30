@@ -880,7 +880,8 @@ int orbit_step(orbit_host *a,uint64_t now,int *motion)
         magma_orbit_sample(&a->sampler,&next);
         if (memcmp(&next,&a->telemetry,sizeof(next))) {
             a->telemetry=next;
-            a->model.changed=1;
+            if (a->model.mode!=ORBIT_COCKPIT || !a->home_room)
+                a->model.changed=1;
         }
         if (a->model.mode==ORBIT_TASKS) {
             orbit_process_sample(a,now);
@@ -939,7 +940,7 @@ static int loop(orbit_host *a)
     while (a->run) {
         uint64_t now=orbit_time();
         orbit_reap(a);
-        struct pollfd watch[2+ORBIT_APPS] = {
+        struct pollfd watch[3+ORBIT_APPS] = {
             {.fd=a->socket,.events=POLLIN}, {.fd=a->signal_fd,.events=POLLIN}
         };
         uint64_t next=0;
@@ -957,6 +958,7 @@ static int loop(orbit_host *a)
                     next=now+100;
             }
         }
+        watch[2+ORBIT_APPS]=(struct pollfd){.fd=a->ota_watch_fd,.events=POLLIN};
         int motion=0;
         if (!orbit_step(a,now,&motion))
             return 0;
@@ -968,7 +970,7 @@ static int loop(orbit_host *a)
                 next=frame;
         }
         int timeout=next?(next>now?(int)(next-now):0):-1;
-        int ready=poll(watch,2+ORBIT_APPS,timeout);
+        int ready=poll(watch,3+ORBIT_APPS,timeout);
         if (ready<0 && errno!=EINTR)
             return 0;
         if (ready<=0)
@@ -990,12 +992,15 @@ static int loop(orbit_host *a)
         for (unsigned i=0;i<ORBIT_APPS;++i)
             if (watch[i+2].revents)
                 orbit_receive_job(a,(int)i);
+        if (watch[2+ORBIT_APPS].revents)
+            orbit_update_room_event(a);
     }
     return 1;
 }
 
 void orbit_destroy(orbit_host *a)
 {
+    orbit_update_room_close(a);
     for (int i=0;i<ORBIT_APPS;++i)
         orbit_stop(a,i);
     uint64_t end=orbit_time()+1500;
@@ -1056,8 +1061,9 @@ int main(int argc,char **argv)
         return 1;
     if (socket>=0)
         fcntl(socket,F_SETFD,FD_CLOEXEC);
-    orbit_host a={.socket=socket,.signal_fd=signal_fd,.run=1,.drag=-1,.width=NPI_DEFAULT_W,.height=NPI_DEFAULT_H,.mx=NPI_DEFAULT_W/2,.my=NPI_DEFAULT_H/2,
+    orbit_host a={.socket=socket,.signal_fd=signal_fd,.ota_watch_fd=-1,.run=1,.drag=-1,.width=NPI_DEFAULT_W,.height=NPI_DEFAULT_H,.mx=NPI_DEFAULT_W/2,.my=NPI_DEFAULT_H/2,
                   .app_path=verify?argv[3]:ASSETS "/launch.app",.task_expanded=-1};
+    orbit_update_room_init(&a);
     a.data_path = getenv("NOPENIUM_DATA_PATH");
     a.devtools = getenv("NOPENUI_DEVTOOLS") != NULL;
     a.canvas.pil_tasarrufu = getenv("NOPENUI_PIL_TASARRUFU") != NULL;

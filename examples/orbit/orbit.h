@@ -5,6 +5,7 @@
 #include "nopenos/nopenium.h"
 #include "nopenos/orbit.h"
 #include "nopenos/orbit_admin.h"
+#include "nopenos/ota_ipc.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -45,6 +46,8 @@ typedef struct {
     magma_orbit_storage storage;
     int battery_percent;
     const char *data_path;
+    magma_ota_snapshot ota;
+    int ota_watch_fd, ota_connected;
     uint32_t *image, *previous_pixels, width,height,id,serial,pending,dpi;
     struct npi_damage damage, compose_area;
     enum orbit_mode painted_mode;
@@ -82,12 +85,23 @@ void orbit_dock(orbit_host *, nui_context *, nui_handle);
 void orbit_dock_icons(orbit_host *);
 void orbit_wallpaper_load(orbit_host *);
 nui_rect orbit_home_launcher(const orbit_host *);
+nui_rect orbit_home_dashboard(const orbit_host *);
+nui_rect orbit_home_sidebar_item(const orbit_host *, unsigned index);
+nui_rect orbit_home_quick_item(const orbit_host *, unsigned index);
 nui_rect orbit_home_list(const orbit_host *);
 unsigned orbit_home_rows(const orbit_host *);
 void orbit_home(orbit_host *, nui_context *, nui_handle);
 void orbit_home_effects(orbit_host *);
 void orbit_home_sample(orbit_host *);
 int orbit_home_click(orbit_host *, float x, float y, uint32_t action);
+void orbit_update_room_init(orbit_host *);
+void orbit_update_room_open(orbit_host *);
+void orbit_update_room_close(orbit_host *);
+int orbit_update_room_event(orbit_host *);
+int orbit_update_room_busy(const orbit_host *);
+void orbit_update_room(orbit_host *, nui_context *, nui_handle, nui_rect);
+void orbit_update_room_effects(orbit_host *, nui_rect);
+int orbit_update_room_click(orbit_host *, nui_rect, float x, float y, uint32_t action);
 void orbit_note_add(orbit_host *, const char *, uint32_t);
 void orbit_note_active(orbit_host *, unsigned);
 float orbit_task_top(const orbit_host *);
