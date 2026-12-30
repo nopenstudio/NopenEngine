@@ -12,6 +12,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
 find_library(ANDROID_NATIVE_LIBRARY android REQUIRED)
 find_library(ANDROID_VULKAN_LIBRARY vulkan REQUIRED)
+get_target_property(runtime_source nopen_runtime SOURCE_DIR)
 set(engine "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(ui "${engine}/ui")
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -54,11 +55,10 @@ add_library(nopenui_android STATIC
     "${ui}/src/ui.c" "${ui}/src/layout.c" "${ui}/src/input.c" "${ui}/src/modern.c"
     "${ui}/src/crimson.c" "${ui}/src/icon.c" "${ui}/src/document.c" "${ui}/src/vulkan.c"
     "${generated}/icon_geometry.h" "${generated}/document_manifest.h" "${generated}/ui_shaders.h")
-set_target_properties(nopenui_android PROPERTIES POSITION_INDEPENDENT_CODE ON C_EXTENSIONS OFF)
-target_compile_features(nopenui_android PRIVATE c_std_11)
+set_target_properties(nopenui_android PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_compile_definitions(nopenui_android PUBLIC VK_USE_PLATFORM_ANDROID_KHR PRIVATE _POSIX_C_SOURCE=200809L)
 target_compile_options(nopenui_android PRIVATE -Wall -Wextra -Werror)
 target_include_directories(nopenui_android PUBLIC "${ui}/include"
-    PRIVATE "${ui}/src" "${engine}/examples/preview" "${generated}")
+    PRIVATE "${ui}/src" "${engine}/examples/preview" "${generated}" "${runtime_source}/src")
 target_link_libraries(nopenui_android PUBLIC nopen_runtime freetype
     "${ANDROID_NATIVE_LIBRARY}" "${ANDROID_VULKAN_LIBRARY}" m)
