@@ -6,6 +6,7 @@
 #include "nopenos/orbit.h"
 #include "nopenos/orbit_admin.h"
 #include "nopenos/ota_ipc.h"
+#include "nopenos/files.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -27,6 +28,24 @@ typedef struct {
     uint64_t deadline, ticks, rss, stats_at;
     unsigned cpu_percent;
 } orbit_process;
+enum { ORBIT_ROOM_UPDATES = 1, ORBIT_ROOM_FIRST_FILE = 2, ORBIT_ROOM_LAST_FILE = 6, ORBIT_ROOM_DATA = 9 };
+typedef struct {
+    char path[MAGMA_FILES_PATH], filter[48], selected[MAGMA_FILES_NAME];
+    unsigned list_view, scroll;
+} orbit_files_tab;
+typedef struct {
+    orbit_files_tab tab[6];
+    magma_file_entry entry[MAGMA_FILES_MAX];
+    uint16_t order[MAGMA_FILES_MAX];
+    size_t listed;
+    unsigned count, shown;
+    int selected, mounted, input, confirm, status_good, preview_state, click_index;
+    unsigned text_bytes, lines;
+    uint64_t click_at;
+    uint16_t line_at[20];
+    char home_sub[32];
+    char text[MAGMA_FILES_NAME], status[96], preview[MAGMA_FILES_PREVIEW];
+} orbit_files;
 typedef struct {
     orbit_model model;
     orbit_process jobs[ORBIT_APPS];
@@ -36,8 +55,8 @@ typedef struct {
     nui_handle root;
     float layout_ms, cpu_history[32];
     uint32_t home_entry_bytes, devtools, focus_mode;
-    uint32_t home_room, home_files;
-    char home_file[12][128];
+    uint32_t home_room;
+    orbit_files files;
     char home_entry[ORBIT_NOTE_BYTES + 1], clock_label[8], date_label[40], weekday_label[16];
     int home_editing;
     uint64_t frame_time, shimmer_started;
@@ -102,6 +121,24 @@ int orbit_update_room_busy(const orbit_host *);
 void orbit_update_room(orbit_host *, nui_context *, nui_handle, nui_rect);
 void orbit_update_room_effects(orbit_host *, nui_rect);
 int orbit_update_room_click(orbit_host *, nui_rect, float x, float y, uint32_t action);
+nui_handle orbit_ui_panel(nui_context *, nui_handle, nui_rect, uint32_t fill, uint32_t edge, float radius);
+nui_handle orbit_ui_surface(nui_context *, nui_handle, nui_rect, enum nui_crimson_surface, float radius);
+void orbit_ui_text(nui_context *, nui_handle, nui_rect, const char *, float font, uint32_t color, uint32_t flags);
+int orbit_files_room(unsigned room);
+const char *orbit_files_title(unsigned room);
+void orbit_files_open(orbit_host *, unsigned room);
+void orbit_files_refresh(orbit_host *);
+void orbit_files_view(orbit_host *, nui_context *, nui_handle, nui_rect);
+void orbit_files_icons(orbit_host *, nui_rect screen);
+int orbit_files_click(orbit_host *, float x, float y, uint32_t action);
+int orbit_files_text(orbit_host *, const char *, unsigned size);
+int orbit_files_key(orbit_host *, uint32_t key);
+int orbit_files_wheel(orbit_host *, int32_t delta);
+int orbit_files_try_open(orbit_host *, const char *relative);
+nui_rect orbit_files_control_rect(const orbit_host *, unsigned id);
+nui_rect orbit_files_item_rect(const orbit_host *, unsigned visible);
+nui_rect orbit_files_action_rect(const orbit_host *, unsigned index);
+nui_rect orbit_home_data_item(const orbit_host *);
 void orbit_note_add(orbit_host *, const char *, uint32_t);
 void orbit_note_active(orbit_host *, unsigned);
 float orbit_task_top(const orbit_host *);
