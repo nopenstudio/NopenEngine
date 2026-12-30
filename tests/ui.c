@@ -117,6 +117,8 @@ static void input_test(void)
     input(ui, (nui_input){.action = NUI_TEXT_COMMIT, .text = "ğ", .text_bytes = sizeof("ğ") - 1});
     expect(ui, NUI_CHANGED, textbox);
     verify_text(ui, textbox, "İzmirğ");
+    input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_ENTER});
+    expect(ui, NUI_SUBMIT, textbox);
     input(ui, (nui_input){.action = NUI_KEY_DOWN, .key = NUI_KEY_BACKSPACE});
     expect(ui, NUI_CHANGED, textbox);
     verify_text(ui, textbox, "İzmir");

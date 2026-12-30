@@ -25,7 +25,8 @@ typedef struct {
     uint32_t parent, kind, anchor, width, height, effect, visible, events;
     int32_t value, option[OPTION_COUNT];
     uint32_t focus, scroll, scroll_at;
-    bool effect_set, visible_set, value_set;
+    bool effect_set, visible_set, value_set, custom_palette;
+    nui_tokens palette;
     char icon[LABEL_BYTES + 1];
     char title[NUI_TEXT_LIMIT + 1], label[LABEL_BYTES + 1];
 } description;
@@ -251,11 +252,12 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
 {
     enum { OPTION_FIELDS = OPTION_COUNT + 5 };
     const int32_t limits[OPTION_COUNT] = {128, 128, 16, 16, 100000, 100000, 200000, 6, 0xffffff, 1, 2};
-    np_token fields[OPTION_FIELDS];
+    np_token fields[OPTION_FIELDS + 1];
     uint32_t count;
     np_status status = api->length(ctx, options, &count);
     if (status != NP_OK) return status;
-    if (count != OPTION_FIELDS) return NP_E_TYPE;
+    if (count != OPTION_FIELDS && count != OPTION_FIELDS + 1) return NP_E_TYPE;
+    bool has_palette_field = count == OPTION_FIELDS + 1;
     for (uint32_t i = 0; i < count; i++) {
         status = api->at(ctx, options, i + 1, &fields[i]);
         if (status != NP_OK) return status;
@@ -285,7 +287,22 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
     status = integer(ctx, api, fields[OPTION_COUNT + 2], 1, &next->focus);
     if (status == NP_OK) status = integer(ctx, api, fields[OPTION_COUNT + 3], 1, &next->scroll);
     if (status == NP_OK) status = integer(ctx, api, fields[OPTION_COUNT + 4], DIM_LIMIT, &next->scroll_at);
-    return status;
+    if (status != NP_OK || !has_palette_field) return status;
+    status = api->length(ctx, fields[OPTION_FIELDS], &count);
+    if (status != NP_OK || count == 0) return status;
+    if (count != 11 || next->parent != 0) return NP_E_RANGE;
+    uint32_t colors[11];
+    for (uint32_t i = 0; i < count; i++) {
+        np_token color;
+        status = api->at(ctx, fields[OPTION_FIELDS], i + 1, &color);
+        if (status == NP_OK) status = integer(ctx, api, color, 0xffffffu, &colors[i]);
+        if (status != NP_OK) return status;
+        colors[i] = (colors[i] << 8) | 255u;
+    }
+    next->palette = (nui_tokens){colors[0], colors[1], colors[2], colors[3], colors[4], colors[5],
+                                 colors[6], colors[7], colors[8], colors[9], colors[10]};
+    next->custom_palette = true;
+    return NP_OK;
 }
 
 static np_status named_node(nui_document *, np_context *, const np_api_v1 *, np_token, uint32_t *);
@@ -1027,8 +1044,15 @@ static nui_status evaluate(nui_document *document, uint32_t event)
             node->toast_pending = next->visible;
             node->toast_until = 0;
         }
-        if (i == 1 && next->option[THEME] != old->option[THEME]) {
-            status = apply_theme(document, next->option[THEME]);
+        if (i == 1) {
+            if (next->custom_palette &&
+                (!old->custom_palette || memcmp(&next->palette, &old->palette, sizeof(next->palette))))
+                status = nui_set_tokens(document->ui, &next->palette);
+            else if (!next->custom_palette &&
+                     (old->custom_palette || next->option[THEME] != old->option[THEME]))
+                status = apply_theme(document, next->option[THEME]);
+            else
+                status = NUI_OK;
             if (status != NUI_OK) return status;
         }
         if (first || strcmp(next->title, old->title) || (next->kind == SELECT && next->value != old->value)) {
