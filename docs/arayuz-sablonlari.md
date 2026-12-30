@@ -1,5 +1,7 @@
 # arayüz.nbl şablonları
 
+[İlk pencere ve çalıştırma kılavuzu](arayuz-kullanim.md) hazır vitrinleri ve özel bir uygulamanın derlenmesini gösterir.
+
 Uygulama `kat "arayüz".` bildirimiyle başlar. Bir `Pencere` veya bir sayfa şablonu kök olur. Bileşenler nesne bloğunda bildirilir. Düğmeler `tıkla`, giriş ve denetimler `değiş` fiiline olay gönderir.
 
 | Kullanım | Şablonlar |

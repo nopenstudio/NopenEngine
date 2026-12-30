@@ -1,6 +1,6 @@
 # NE-UI-002 · NopenEngine yerel istemcisi
 
-`ui-native` dalı NE-UI-001 PR #1’in `54c5cf0999e7c024855b531c67b5dbefd5119bb9` ucundan türedi. Önceki SDL2 önizlemesi ve sürümlü C Runtime köprüsü aynı giriş noktalarını kullanır. Yerel örnek, NopenOS tarafındaki NPI istemci arşivine bağlanır. [NopenOS kaynakları ve derleme](https://github.com/nopenstudio/nopenos/blob/nopenium-native/docs/nopenium/preview.md)
+`ui-native` dalı NE-UI-001 PR #1’in `54c5cf0999e7c024855b531c67b5dbefd5119bb9` ucundan türedi. Önceki SDL2 önizlemesi ve sürümlü C Runtime köprüsü aynı giriş noktalarını kullanır. Yerel örnek, NopenOS tarafındaki NPI istemci arşivine bağlanır. [NopenOS kaynakları ve derleme](https://github.com/nopenstudio/nopenos/blob/main/docs/nopenium/preview.md)
 
 | Alan | Değişiklik |
 | --- | --- |
@@ -23,4 +23,4 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 make BUILD=build/native native NOPEN_OS=../NopenOS NOPEN_SCRIPT=../NopenScript
 ```
 
-NopenScript’in `e736e2198b79bcc078555677e192f260cce425d8` derleyicisi ve çalışma zamanı ile gerçek paketler sınandı. Gömülü Runtime tıklama, tema, Türkçe metin, tıklamalar arası durum ve izin reddi testlerinden geçti. Vulkan doğrulaması ve gerçek piksel karşılaştırması llvmpipe üzerinde yapıldı. NopenOS QEMU ekranında klavye ile `İzmir ışık` girildi ve Runtime bu metni ikinci denetime aktardı. Konuk resize, tema ve pencere kapatıp yeniden açma testleri KMS framebuffer çıktısını da denetler. Fiziksel Vulkan GPU ve ARM64 testleri açık. [NopenOS QEMU doğrulaması](https://github.com/nopenstudio/nopenos/blob/nopenium-native/tests/nopenium_qemu.py)
+NopenScript’in `e736e2198b79bcc078555677e192f260cce425d8` derleyicisi ve çalışma zamanı ile gerçek paketler sınandı. Gömülü Runtime tıklama, tema, Türkçe metin, tıklamalar arası durum ve izin reddi testlerinden geçti. Vulkan doğrulaması ve gerçek piksel karşılaştırması llvmpipe üzerinde yapıldı. NopenOS QEMU ekranında klavye ile `İzmir ışık` girildi ve Runtime bu metni ikinci denetime aktardı. Konuk resize, tema ve pencere kapatıp yeniden açma testleri KMS framebuffer çıktısını da denetler. Fiziksel Vulkan GPU ve ARM64 testleri açık. [NopenOS QEMU doğrulaması](https://github.com/nopenstudio/nopenos/blob/main/tests/nopenium_qemu.py)

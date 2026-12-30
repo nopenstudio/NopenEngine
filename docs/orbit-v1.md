@@ -1,6 +1,6 @@
 # NE-UI-004 · Nopenium Yörünge
 
-NopenEngine dalı `feat/nopenium-orbit-v1` ve NopenOS dalı `feat/nopenium-orbit-v1` birlikte kullanılır. NopenEngine tabanı NE-UI-003 (`e529dcc4f646ed2beb9d9560d0f162381c21c9e8`). NopenOS tabanı yerel NPI v1 (`4ff22f8078a7a36fd77c9e6f5841cd3975e24a7d`).
+Bu belge Yörünge’nin NE-UI-004 mimarisini kaydeder. Güncel eşlenik sürümler ve QEMU komutları [NopenOS kılavuzunda](https://github.com/nopenstudio/nopenos/blob/main/docs/nopenium/orbit.md) yer alır. NopenEngine tabanı NE-UI-003 (`e529dcc4f646ed2beb9d9560d0f162381c21c9e8`). NopenOS tabanı yerel NPI v1 (`4ff22f8078a7a36fd77c9e6f5841cd3975e24a7d`).
 
 ## Derleme ve doğrulama
 

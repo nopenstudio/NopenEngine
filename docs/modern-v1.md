@@ -16,7 +16,7 @@ Slot ve tür kontrolleri bütün yeni tanıtıcı girişlerinde uygulanır. `nui
 
 ## Vitrini derleme
 
-NE-UI-001/002’nin mevcut ücretsiz bağımlılıkları yeterlidir. SDL2 yalnız geliştirme host’u, FreeType ortak glif katmanı ve Vulkan çizim arka ucudur. QEMU çekirdeği, DRM/KMS aygıtları ve NPI imajı için PR #8’deki tarifi kullanın. [NopenOS imaj komutları](https://github.com/nopenstudio/nopenos/blob/nopenium-native/docs/nopenium/preview.md)
+NE-UI-001/002’nin mevcut ücretsiz bağımlılıkları yeterlidir. SDL2 yalnız geliştirme host’u, FreeType ortak glif katmanı ve Vulkan çizim arka ucudur. QEMU çekirdeği, DRM/KMS aygıtları ve NPI imajı için PR #8’deki tarifi kullanın. [NopenOS imaj komutları](https://github.com/nopenstudio/nopenos/blob/main/docs/nopenium/preview.md)
 
 ```sh
 make showcase NOPEN_SCRIPT=../NopenScript

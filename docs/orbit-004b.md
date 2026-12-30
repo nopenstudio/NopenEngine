@@ -1,6 +1,6 @@
 # NE-UI-004b · Nopenium çalışma alanı
 
-Bu dal NopenEngine PR #4 ve NopenOS PR #11 üzerinde çalışır. NopenOS'ta `nopenium=orbit` ile başlatılır. [NopenOS imaj yönergesi](https://github.com/nopenstudio/nopenos/blob/feat/nopenium-orbit-004b/docs/nopenium/orbit-004b.md) eşlenik dalın kurulumunu ve yerel QEMU testini açıklar.
+Bu dal NopenEngine PR #4 ve NopenOS PR #11 üzerinde çalışır. NopenOS'ta `nopenium=orbit` ile başlatılır. [NopenOS imaj yönergesi](https://github.com/nopenstudio/nopenos/blob/main/docs/nopenium/orbit.md) eşlenik dalın kurulumunu ve yerel QEMU testini açıklar.
 
 ## Çalışma alanları
 
