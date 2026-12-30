@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -505,6 +506,257 @@ static int files_room_test(orbit_host *a, const char *dir)
     return 1;
 }
 
+static int settings_room_test(orbit_host *a, const char *dir)
+{
+    const float s = orbit_ui_scale(a);
+    const char *saved_data = a->data_path;
+    const uint32_t saved_dpi = a->dpi;
+    const uint64_t saved_telemetry_due = a->telemetry_due;
+    const orbit_settings saved_settings = a->settings;
+
+    char root[512], sock_path[128], save_path[560], path[560];
+    CHECK(snprintf(root, sizeof(root), "%s/ev003-data", dir) < (int)sizeof(root));
+    CHECK(snprintf(sock_path, sizeof(sock_path), "%s/perm.sock", dir) < (int)sizeof(sock_path));
+    CHECK(snprintf(save_path, sizeof(save_path), "%s/izinler.conf", root) < (int)sizeof(save_path));
+    char cleanup[1200];
+    CHECK(snprintf(cleanup, sizeof(cleanup), "rm -rf '%s' '%s'", root, sock_path) < (int)sizeof(cleanup));
+    CHECK(system(cleanup) == 0);
+
+    CHECK(mkdir(root, 0700) == 0);
+    snprintf(path, sizeof(path), "%s/Kullanicilar", root);
+    CHECK(mkdir(path, 0755) == 0);
+    snprintf(path, sizeof(path), "%s/Kullanicilar/user-2100", root);
+    CHECK(mkdir(path, 0700) == 0);
+    snprintf(path, sizeof(path), "%s/Kullanicilar/user-2100/Belgeler", root);
+    CHECK(mkdir(path, 0700) == 0);
+    snprintf(path, sizeof(path), "%s/Kullanicilar/user-2100/Belgeler/merhaba.ns", root);
+    CHECK(write_text_file(path, "\"EV-003\" >> yaz.\n"));
+
+    /* Start a real local magma_perm SOCK_SEQPACKET broker authorizing this UI PID as Kaptan. */
+    int listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    CHECK(listen_fd >= 0);
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    CHECK(strlen(sock_path) < sizeof(addr.sun_path));
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
+    unlink(sock_path);
+    CHECK(bind(listen_fd, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+    CHECK(listen(listen_fd, 8) == 0);
+
+    int life[2];
+    CHECK(pipe(life) == 0);
+    pid_t parent_pid = getpid();
+    uid_t my_uid = geteuid();
+    pid_t broker = fork();
+    CHECK(broker >= 0);
+    if (!broker) {
+        close(life[1]);
+        magma_perm_store store;
+        magma_perm_store_init(&store, root);
+        magma_perm_auth auth = {
+            .ui_uid = my_uid,
+            .ui_pid = parent_pid,
+            .ui_lifetime_pidfd = -1,
+            .kaptan_uid = my_uid,
+            .kaptan_pid = parent_pid,
+            .kaptan_lifetime_pidfd = -1,
+            .allow_root = false,
+            .grant_os_us = true
+        };
+        magma_perm_serve_loop(listen_fd, life[0], &store, &auth, save_path);
+        close(listen_fd);
+        close(life[0]);
+        _exit(0);
+    }
+    close(listen_fd);
+    close(life[0]);
+
+    /* Trigger 1 real unauthorized IPC write from a separate child PID so live audit log has a genuine denial. */
+    pid_t intruder = fork();
+    CHECK(intruder >= 0);
+    if (!intruder) {
+        magma_perm_request bad = {
+            .version = MAGMA_PERM_IPC_VERSION,
+            .op = MAGMA_PERM_OP_GROUP_SET_RULE,
+            .capability = MAGMA_PERM_CAP_KAPTAN,
+            .mask = PERM_TUMU
+        };
+        snprintf(bad.app, sizeof(bad.app), "izinsiz-uygulama");
+        snprintf(bad.group, sizeof(bad.group), "Misafir");
+        snprintf(bad.path, sizeof(bad.path), "/Belgeler");
+        magma_perm_reply rep = {0};
+        int rc = magma_perm_call_at(sock_path, my_uid, &bad, &rep, NULL);
+        _exit(rc == -EACCES ? 0 : 1);
+    }
+    int wstatus = 0;
+    CHECK(waitpid(intruder, &wstatus, 0) == intruder && WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    a->data_path = root;
+    a->telemetry_due = UINT64_MAX;
+    snprintf(a->settings.perm_socket, sizeof(a->settings.perm_socket), "%s", sock_path);
+    a->settings.perm_server_uid = my_uid;
+
+    /* 1. Odak Modu toggle: LOAD_OP_LOAD + pixel_diff=0 */
+    nui_rect focus_btn = orbit_home_quick_item(a, 0);
+    CHECK(files_damage_click(a, "focus-mode", (focus_btn.x + focus_btn.width * .5f) * s,
+                             (focus_btn.y + focus_btn.height * .5f) * s));
+    CHECK(a->focus_mode == 1);
+    CHECK(files_damage_click(a, "focus-mode-off", (focus_btn.x + focus_btn.width * .5f) * s,
+                             (focus_btn.y + focus_btn.height * .5f) * s));
+    CHECK(a->focus_mode == 0);
+
+    /* 2. Open Sistem Ayarları via Ev -> Hızlı İşlemler -> Sistem Ayarları */
+    nui_rect sys_btn = orbit_home_quick_item(a, 2);
+    CHECK(mouse(a, (sys_btn.x + sys_btn.width * .5f) * s, (sys_btn.y + sys_btn.height * .5f) * s));
+    CHECK(a->home_room == ORBIT_ROOM_SYSTEM && a->settings.perm_connected == 1);
+    CHECK(a->settings.group_count >= 4 && a->settings.audit_count >= 1);
+
+    /* 3. Idle >=300 ms 0 FPS in Sistem Ayarları */
+    uint64_t baseline = a->frames, stamp = orbit_time();
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE system-settings ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
+
+    /* 4. Kaptan protection: cannot turn off Kaptan permissions */
+    CHECK(a->settings.selected_group == 0 && !strcmp(a->settings.groups[0].name, "Kaptan"));
+    nui_rect t0 = orbit_settings_perm_toggle_rect(a, 0);
+    CHECK(mouse(a, (t0.x + t0.width * .5f) * s, (t0.y + t0.height * .5f) * s));
+    CHECK(a->settings.rule_count >= 1 && a->settings.rules[0].mask == PERM_TUMU && !a->settings.status_good);
+
+    /* 5. Select Standart, toggle 1 of 8 permission switches -> LOAD_OP_LOAD + pixel_diff=0 + atomic IPC persistence */
+    nui_rect g1 = orbit_settings_group_rect(a, 1);
+    CHECK(mouse(a, (g1.x + g1.width * .5f) * s, (g1.y + g1.height * .5f) * s));
+    CHECK(a->settings.selected_group == 1 && a->settings.rule_count >= 1);
+    uint32_t before_mask = a->settings.rules[0].mask;
+    nui_rect t7 = orbit_settings_perm_toggle_rect(a, 7);
+    CHECK(files_damage_click(a, "perm-toggle", (t7.x + t7.width * .5f) * s,
+                             (t7.y + t7.height * .5f) * s));
+    CHECK(a->settings.status_good == 1 && a->settings.rules[0].mask == (before_mask ^ PERM_MUDAHALE));
+    /* Re-read from live /run/nopenium/perm broker and verify persistence on disk */
+    orbit_settings_perm_refresh(a);
+    CHECK(a->settings.rules[0].mask == (before_mask ^ PERM_MUDAHALE));
+    struct stat st_conf;
+    CHECK(stat(save_path, &st_conf) == 0 && st_conf.st_size > 0);
+    CHECK(capture(a, dir, "settings-perms"));
+
+    /* 6. Denetim Günlüğü tab: live denied entry from /run/nopenium/perm */
+    nui_rect tab_audit = orbit_settings_sys_tab_rect(a, ORBIT_SYS_TAB_AUDIT);
+    CHECK(mouse(a, (tab_audit.x + tab_audit.width * .5f) * s, (tab_audit.y + tab_audit.height * .5f) * s));
+    CHECK(a->settings.sys_tab == ORBIT_SYS_TAB_AUDIT && a->settings.audit_count >= 1);
+    CHECK(capture(a, dir, "settings-audit"));
+
+    /* 7. Sistem Özeti tab */
+    nui_rect tab_sum = orbit_settings_sys_tab_rect(a, ORBIT_SYS_TAB_SUMMARY);
+    CHECK(mouse(a, (tab_sum.x + tab_sum.width * .5f) * s, (tab_sum.y + tab_sum.height * .5f) * s));
+    CHECK(a->settings.sys_tab == ORBIT_SYS_TAB_SUMMARY);
+    CHECK(capture(a, dir, "settings-summary"));
+
+    /* 8. Return to Ev -> Open Ekran Ayarları -> 0 FPS idle -> live DPI %125 -> %150 -> %100 */
+    nui_rect ev_tab = orbit_home_sidebar_item(a, 0);
+    CHECK(mouse(a, (ev_tab.x + ev_tab.width * .5f) * s, (ev_tab.y + ev_tab.height * .5f) * s));
+    CHECK(a->home_room == 0);
+    nui_rect disp_btn = orbit_home_quick_item(a, 1);
+    CHECK(mouse(a, (disp_btn.x + disp_btn.width * .5f) * s, (disp_btn.y + disp_btn.height * .5f) * s));
+    CHECK(a->home_room == ORBIT_ROOM_DISPLAY);
+    baseline = a->frames;
+    stamp = orbit_time();
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE display-settings ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
+    CHECK(capture(a, dir, "settings-display"));
+
+    nui_rect dpi125 = orbit_settings_dpi_rect(a, 1);
+    CHECK(mouse(a, (dpi125.x + dpi125.width * .5f) * orbit_ui_scale(a),
+                (dpi125.y + dpi125.height * .5f) * orbit_ui_scale(a)));
+    CHECK(a->dpi == 1250);
+    snprintf(path, sizeof(path), "%s/Kullanicilar/user-2100/ekran.conf", root);
+    CHECK(stat(path, &st_conf) == 0 && st_conf.st_size > 0);
+    nui_rect dpi150 = orbit_settings_dpi_rect(a, 2);
+    CHECK(mouse(a, (dpi150.x + dpi150.width * .5f) * orbit_ui_scale(a),
+                (dpi150.y + dpi150.height * .5f) * orbit_ui_scale(a)));
+    CHECK(a->dpi == 1500);
+    nui_rect dpi100 = orbit_settings_dpi_rect(a, 0);
+    CHECK(mouse(a, (dpi100.x + dpi100.width * .5f) * orbit_ui_scale(a),
+                (dpi100.y + dpi100.height * .5f) * orbit_ui_scale(a)));
+    CHECK(a->dpi == 1000);
+
+    /* 9. Return to Ev -> Top-right Quick Panels (Ağ, Ses, Bildirimler, Güç) + LOAD_OP_LOAD + 0 FPS idle */
+    ev_tab = orbit_home_sidebar_item(a, 0);
+    CHECK(mouse(a, (ev_tab.x + ev_tab.width * .5f) * s, (ev_tab.y + ev_tab.height * .5f) * s));
+    CHECK(a->home_room == 0);
+    nui_rect st_net = orbit_home_status_item(a, 0);
+    CHECK(files_damage_click(a, "popover-open", (st_net.x + st_net.width * .5f) * s,
+                             (st_net.y + st_net.height * .5f) * s));
+    CHECK(a->settings.popover == ORBIT_POPOVER_NET);
+    baseline = a->frames;
+    stamp = orbit_time();
+    CHECK(iterate(a, 320) && a->frames == baseline);
+    printf("IDLE quick-panel ms=%llu frames=%llu\n", (unsigned long long)(orbit_time() - stamp),
+           (unsigned long long)(a->frames - baseline));
+
+    nui_rect st_notify = orbit_home_status_item(a, 2);
+    CHECK(mouse(a, (st_notify.x + st_notify.width * .5f) * s, (st_notify.y + st_notify.height * .5f) * s));
+    CHECK(a->settings.popover == ORBIT_POPOVER_NOTIFY && a->settings.notify_count >= 1);
+    CHECK(capture(a, dir, "ev-quick-panel"));
+
+    nui_rect st_power = orbit_home_status_item(a, 3);
+    CHECK(mouse(a, (st_power.x + st_power.width * .5f) * s, (st_power.y + st_power.height * .5f) * s));
+    CHECK(a->settings.popover == ORBIT_POPOVER_POWER);
+    nui_rect p_reboot = orbit_settings_power_btn_rect(a, 1);
+    CHECK(mouse(a, (p_reboot.x + p_reboot.width * .5f) * s, (p_reboot.y + p_reboot.height * .5f) * s));
+    CHECK(a->settings.power_confirm == ORBIT_POWER_CONFIRM_REBOOT);
+    nui_rect p_cancel = orbit_settings_power_btn_rect(a, 4);
+    CHECK(mouse(a, (p_cancel.x + p_cancel.width * .5f) * s, (p_cancel.y + p_cancel.height * .5f) * s));
+    CHECK(a->settings.power_confirm == ORBIT_POWER_CONFIRM_NONE);
+    nui_rect p_lock = orbit_settings_power_btn_rect(a, 0);
+    CHECK(mouse(a, (p_lock.x + p_lock.width * .5f) * s, (p_lock.y + p_lock.height * .5f) * s));
+    CHECK(a->settings.locked == 1);
+    orbit_key(a, NPI_ENTER, 0);
+    CHECK(iterate(a, 32) && a->settings.locked == 0);
+
+    /* Open Ağ and close via outside click -> LOAD_OP_LOAD + pixel_diff=0 */
+    CHECK(mouse(a, (st_net.x + st_net.width * .5f) * s, (st_net.y + st_net.height * .5f) * s));
+    CHECK(a->settings.popover == ORBIT_POPOVER_NET);
+    CHECK(files_damage_click(a, "popover-close", 120.f * s, 200.f * s));
+    CHECK(a->settings.popover == ORBIT_POPOVER_NONE);
+
+    /* Open Ses and close via Esc */
+    nui_rect st_audio = orbit_home_status_item(a, 1);
+    CHECK(mouse(a, (st_audio.x + st_audio.width * .5f) * s, (st_audio.y + st_audio.height * .5f) * s));
+    CHECK(a->settings.popover == ORBIT_POPOVER_AUDIO);
+    orbit_key(a, NPI_ESCAPE, 0);
+    CHECK(iterate(a, 32) && a->settings.popover == ORBIT_POPOVER_NONE && a->home_room == 0);
+
+    /* 10. EV-002 bonus link: Belgeler -> merhaba.ns -> İzinleri Yönet -> Sistem Ayarları */
+    nui_rect docs_tab = orbit_home_sidebar_item(a, ORBIT_ROOM_FIRST_FILE);
+    CHECK(mouse(a, (docs_tab.x + docs_tab.width * .5f) * s, (docs_tab.y + docs_tab.height * .5f) * s));
+    int mv = files_find_visible(a, "merhaba.ns");
+    CHECK(mv >= 0);
+    nui_rect mr = orbit_files_item_rect(a, (unsigned)mv);
+    CHECK(mouse(a, (mr.x + mr.width * .5f) * s, (mr.y + mr.height * .5f) * s));
+    nui_rect perm_btn = orbit_files_manage_perm_rect(a);
+    CHECK(perm_btn.width > 0);
+    CHECK(mouse(a, (perm_btn.x + perm_btn.width * .5f) * s, (perm_btn.y + perm_btn.height * .5f) * s));
+    CHECK(a->home_room == ORBIT_ROOM_SYSTEM && strstr(a->settings.target_path, "merhaba.ns") != NULL);
+
+    /* Return cleanly to Ev and tear down local broker */
+    CHECK(mouse(a, (ev_tab.x + ev_tab.width * .5f) * s, (ev_tab.y + ev_tab.height * .5f) * s));
+    CHECK(a->home_room == 0);
+    close(life[1]);
+    CHECK(waitpid(broker, NULL, 0) == broker);
+
+    a->settings = saved_settings;
+    a->data_path = saved_data;
+    a->dpi = saved_dpi;
+    a->telemetry_due = saved_telemetry_due;
+    a->focus_mode = 0;
+    memset(&a->files, 0, sizeof(a->files));
+    a->force_full = 1;
+    CHECK(iterate(a, 32));
+    CHECK(system(cleanup) == 0);
+    puts("PASS EV-003 Sistem Ayarları (live /run/nopenium/perm + audit), Ekran Ayarları (DPI), Odak Modu, Quick Panels and EV-002 link");
+    return 1;
+}
+
 static int group_test(orbit_host *a,int slot)
 {
     int alive[2],started[2];
@@ -582,6 +834,7 @@ int orbit_verify(orbit_host *a,const char *dir)
     CHECK(iterate(a, 35));
     CHECK(update_room_test(a, dir));
     CHECK(files_room_test(a, dir));
+    CHECK(settings_room_test(a, dir));
     orbit_key(a, NPI_F12, 0);
     CHECK(iterate(a, 30) && capture(a, dir, "devtools"));
     orbit_key(a, NPI_F12, 0);

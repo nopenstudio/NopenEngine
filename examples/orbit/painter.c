@@ -465,6 +465,15 @@ int orbit_canvas(orbit_host *a)
     }
     if (a->model.mode != ORBIT_CONTENT)
         orbit_dock(a, ui, root);
+    if (a->model.mode == ORBIT_COCKPIT) {
+        if (a->focus_mode) {
+            const float w = a->width / scale;
+            const nui_rect focus_pill = {w - 202, 9, 50, 24};
+            orbit_ui_panel(ui, root, focus_pill, 0x301419f5u, NUI_CRIMSON_RED, 12);
+            orbit_ui_text(ui, root, focus_pill, "Odak", 11, NUI_CRIMSON_INK, NUI_TEXT_CENTER | NUI_TEXT_BOLD);
+        }
+        orbit_settings_popover_view(a, ui, root);
+    }
     uint64_t start = orbit_cpu_ns();
     nui_rect bounds;
     if (nui_bounds(ui, root, &bounds) != NUI_OK)

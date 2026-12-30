@@ -61,7 +61,9 @@ int main(void)
     }
     nui_vk *vk;
     CHECK(nui_vk_create_offscreen(VK_TRUE, &vk) == VK_SUCCESS);
-    for (unsigned i = 0; i < 8; ++i) {
+    const float scales[] = {1.f, 1.f, 1.f, 1.25f, 1.5f, 1.f, 1.25f, 1.5f, 1.25f, 1.f};
+    const unsigned total = (unsigned)(sizeof(scales) / sizeof(*scales));
+    for (unsigned i = 0; i < total; ++i) {
         if (i == 5) {
             CHECK(canvas_msdf(&canvas, vk) == VK_SUCCESS);
             CHECK(nui_graph_push(ui, node, .51f) == NUI_OK);
@@ -69,7 +71,7 @@ int main(void)
             CHECK(nui_burst(ui, node, 350, 71) == NUI_OK);
             CHECK(nui_shimmer(ui, node, 320) == NUI_OK);
         }
-        float scale = i >= 3 ? 1.25f : 1.f;
+        float scale = scales[i];
         counts c = {0};
         if (i >= 2) active = &c;
         nui_animate(ui, 16u * i);

@@ -7,6 +7,7 @@
 #include "nopenos/orbit_admin.h"
 #include "nopenos/ota_ipc.h"
 #include "nopenos/files.h"
+#include "nopenos/perm.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -28,7 +29,54 @@ typedef struct {
     uint64_t deadline, ticks, rss, stats_at;
     unsigned cpu_percent;
 } orbit_process;
-enum { ORBIT_ROOM_UPDATES = 1, ORBIT_ROOM_FIRST_FILE = 2, ORBIT_ROOM_LAST_FILE = 6, ORBIT_ROOM_DATA = 9 };
+enum {
+    ORBIT_ROOM_UPDATES = 1, ORBIT_ROOM_FIRST_FILE = 2, ORBIT_ROOM_LAST_FILE = 6,
+    ORBIT_ROOM_DISPLAY = 7, ORBIT_ROOM_SYSTEM = 8, ORBIT_ROOM_DATA = 9
+};
+enum { ORBIT_SYS_TAB_PERMS = 0, ORBIT_SYS_TAB_AUDIT = 1, ORBIT_SYS_TAB_SUMMARY = 2 };
+enum {
+    ORBIT_POPOVER_NONE = 0, ORBIT_POPOVER_NET = 1, ORBIT_POPOVER_AUDIO = 2,
+    ORBIT_POPOVER_NOTIFY = 3, ORBIT_POPOVER_POWER = 4
+};
+enum { ORBIT_POWER_CONFIRM_NONE = 0, ORBIT_POWER_CONFIRM_REBOOT = 1, ORBIT_POWER_CONFIRM_POWEROFF = 2 };
+enum { ORBIT_NOTIFY_MAX = 8 };
+typedef struct {
+    char title[48];
+    char detail[96];
+    char time_text[12];
+    uint8_t severity;
+} orbit_notification;
+typedef struct {
+    char perm_socket[128];
+    uid_t perm_server_uid;
+    int perm_connected;
+    int landlock_abi;
+    unsigned sys_tab;
+    unsigned selected_group;
+    unsigned group_count;
+    magma_perm_group_summary groups[MAGMA_PERM_MAX_GROUPS];
+    unsigned rule_count;
+    magma_perm_rule rules[MAGMA_PERM_REPLY_RULES];
+    unsigned selected_rule;
+    unsigned audit_count;
+    magma_perm_audit_entry audit[MAGMA_PERM_REPLY_AUDIT];
+    char target_path[MAGMA_PERM_PATH];
+    char status[96];
+    int status_good;
+    char kernel_release[64];
+    unsigned brightness;
+    unsigned night_light;
+    char display_status[64];
+    unsigned popover;
+    unsigned volume;
+    unsigned muted;
+    int audio_available;
+    magma_orbit_network net;
+    unsigned power_confirm;
+    unsigned locked;
+    unsigned notify_count;
+    orbit_notification notifications[ORBIT_NOTIFY_MAX];
+} orbit_settings;
 typedef struct {
     char path[MAGMA_FILES_PATH], filter[48], selected[MAGMA_FILES_NAME];
     unsigned list_view, scroll;
@@ -57,6 +105,7 @@ typedef struct {
     uint32_t home_entry_bytes, devtools, focus_mode;
     uint32_t home_room;
     orbit_files files;
+    orbit_settings settings;
     char home_entry[ORBIT_NOTE_BYTES + 1], clock_label[8], date_label[40], weekday_label[16];
     int home_editing;
     uint64_t frame_time, shimmer_started;
@@ -138,7 +187,32 @@ int orbit_files_try_open(orbit_host *, const char *relative);
 nui_rect orbit_files_control_rect(const orbit_host *, unsigned id);
 nui_rect orbit_files_item_rect(const orbit_host *, unsigned visible);
 nui_rect orbit_files_action_rect(const orbit_host *, unsigned index);
+nui_rect orbit_files_manage_perm_rect(const orbit_host *);
 nui_rect orbit_home_data_item(const orbit_host *);
+nui_rect orbit_home_status_item(const orbit_host *, unsigned index);
+void orbit_settings_init(orbit_host *);
+void orbit_settings_open_system(orbit_host *, const char *focus_path);
+void orbit_settings_open_display(orbit_host *);
+void orbit_settings_perm_refresh(orbit_host *);
+void orbit_settings_system_view(orbit_host *, nui_context *, nui_handle, nui_rect);
+void orbit_settings_system_effects(orbit_host *, nui_rect);
+int orbit_settings_system_click(orbit_host *, nui_rect, float x, float y, uint32_t action);
+void orbit_settings_display_view(orbit_host *, nui_context *, nui_handle, nui_rect);
+void orbit_settings_display_effects(orbit_host *, nui_rect);
+int orbit_settings_display_click(orbit_host *, nui_rect, float x, float y, uint32_t action);
+void orbit_settings_popover_toggle(orbit_host *, unsigned popover);
+void orbit_settings_popover_close(orbit_host *);
+void orbit_settings_popover_view(orbit_host *, nui_context *, nui_handle);
+void orbit_settings_popover_effects(orbit_host *, nui_rect screen);
+int orbit_settings_popover_click(orbit_host *, float x, float y, uint32_t action);
+void orbit_settings_notify_push(orbit_host *, const char *title, const char *detail, unsigned severity);
+void orbit_settings_load_display_prefs(orbit_host *);
+nui_rect orbit_settings_sys_tab_rect(const orbit_host *, unsigned tab);
+nui_rect orbit_settings_group_rect(const orbit_host *, unsigned index);
+nui_rect orbit_settings_perm_toggle_rect(const orbit_host *, unsigned bit_index);
+nui_rect orbit_settings_dpi_rect(const orbit_host *, unsigned index);
+nui_rect orbit_settings_power_btn_rect(const orbit_host *, unsigned index);
+nui_rect orbit_settings_popover_bounds(const orbit_host *);
 void orbit_note_add(orbit_host *, const char *, uint32_t);
 void orbit_note_active(orbit_host *, unsigned);
 float orbit_task_top(const orbit_host *);

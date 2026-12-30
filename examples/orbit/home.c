@@ -113,6 +113,13 @@ nui_rect orbit_home_quick_item(const orbit_host *a, unsigned index)
     return quick_button(a, index);
 }
 
+nui_rect orbit_home_status_item(const orbit_host *a, unsigned index)
+{
+    const float w = width(a);
+    static const float offsets[4] = {328, 284, 240, 54};
+    return (nui_rect){w - offsets[index < 4 ? index : 0], 2, 42, 38};
+}
+
 static int contains(nui_rect box, float x, float y)
 {
     return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
@@ -217,41 +224,29 @@ static const char *const links[] = {
 };
 static const char *const quick[] = {"Odak Modu", "Ekran Ayarları", "Sistem Ayarları", "Güncellemeler"};
 
-enum { HOME_UPDATES = ORBIT_ROOM_UPDATES, HOME_DISPLAY = 7, HOME_SYSTEM = 8 };
+enum { HOME_UPDATES = ORBIT_ROOM_UPDATES, HOME_DISPLAY = ORBIT_ROOM_DISPLAY, HOME_SYSTEM = ORBIT_ROOM_SYSTEM };
 
 static void open_room(orbit_host *a, unsigned room)
 {
     a->home_room = room;
     a->home_editing = 0;
     a->shimmer_duration = a->burst.duration = 0;
+    orbit_settings_popover_close(a);
     a->model.changed = 1;
     if (room == HOME_UPDATES) {
         orbit_update_room_open(a);
         return;
     }
+    if (room == HOME_SYSTEM) {
+        orbit_settings_open_system(a, NULL);
+        return;
+    }
+    if (room == HOME_DISPLAY) {
+        orbit_settings_open_display(a);
+        return;
+    }
     if (orbit_files_room(room))
         orbit_files_open(a, room);
-}
-
-static void room_view(orbit_host *a, nui_context *ui, nui_handle root)
-{
-    nui_rect box = dashboard(a);
-    nui_handle view = surface(ui, root, box, NUI_CRIMSON_PANEL, 15);
-    const char *title = a->home_room == HOME_DISPLAY ? "Ekran Ayarları" : "Sistem Ayarları";
-    text_style(ui, view, (nui_rect){18, 14, box.width - 100, 34}, title, 19, INK, NUI_TEXT_BOLD);
-    panel(ui, view, (nui_rect){box.width - 75, 16, 58, 28}, LINE, 0, 7);
-    text(ui, view, box.width - 63, 16, 40, 28, "Geri", 13, INK);
-    char details[120];
-    if (a->home_room == HOME_DISPLAY) {
-        snprintf(details, sizeof(details), "Çözünürlük   %u × %u · %%%u", a->width, a->height, a->dpi / 10);
-        text(ui, view, 18, 65, box.width - 32, 28, details, 14, INK);
-        panel(ui, view, (nui_rect){18, 107, 218, 35}, LINE, 0, 7);
-        text(ui, view, 28, 107, 208, 35,
-             a->canvas.pil_tasarrufu ? "Pil tasarrufu açık" : "Pil tasarrufu kapalı", 13, INK);
-    } else if (a->home_room == HOME_SYSTEM) {
-        panel(ui, view, (nui_rect){18, 107, 218, 35}, LINE, 0, 7);
-        text(ui, view, 28, 107, 208, 35, a->devtools ? "DevTools açık" : "DevTools kapalı", 13, INK);
-    }
 }
 
 static void disk_label(const orbit_host *a, char label[48])
@@ -410,7 +405,10 @@ static void bottom_cards(orbit_host *a, nui_context *ui, nui_handle root)
         const nui_rect tile = quick_button(a, i);
         const float pad = tile.width < 128 ? 8 : 12;
         const float inset = pad + BUTTON_ICON + 8;
-        panel(ui, root, tile, !i && a->focus_mode ? 0x301419f5u : 0x181b22e6u, LINE, 9);
+        if (!i && a->focus_mode)
+            surface(ui, root, tile, NUI_CRIMSON_ACTIVE, 9);
+        else
+            panel(ui, root, tile, 0x181b22e6u, LINE, 9);
         text_style(ui, root, (nui_rect){tile.x + inset, tile.y, tile.width - inset - pad, tile.height},
                    quick[i], tile.width < 128 ? 12 : 13, INK, NUI_TEXT_FIT);
     }
@@ -456,7 +454,7 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
     panel(ui, root, (nui_rect){0, 0, w, 42}, 0x101116fau, 0, 0);
     divider(ui, root, 0, 41, w);
     const nui_rect brand = {73, 0, 145, 41};
-    const float tray = fminf(408, w * .44f);
+    const float tray = fminf(446, w * .46f);
     const nui_rect idle = {w - tray, 6, 108, 30};
     char heading_text[48];
     snprintf(heading_text, sizeof(heading_text), "NopenOS  |  %s",
@@ -479,10 +477,12 @@ void orbit_home(orbit_host *a, nui_context *ui, nui_handle root)
     navigation(a, ui, root);
     if (a->home_room == HOME_UPDATES) {
         orbit_update_room(a, ui, root, dashboard(a));
+    } else if (a->home_room == HOME_SYSTEM) {
+        orbit_settings_system_view(a, ui, root, dashboard(a));
+    } else if (a->home_room == HOME_DISPLAY) {
+        orbit_settings_display_view(a, ui, root, dashboard(a));
     } else if (orbit_files_room(a->home_room)) {
         orbit_files_view(a, ui, root, dashboard(a));
-    } else if (a->home_room) {
-        room_view(a, ui, root);
     } else {
         hardware(a, ui, root);
         tasks(a, ui, root);
@@ -535,11 +535,17 @@ static void icons(orbit_host *a, nui_rect screen)
     const enum nui_path_icon battery = charge < 0 ? NUI_PATH_ICON_BATTERY_0 :
         charge >= 70 ? NUI_PATH_ICON_BATTERY_3 : charge >= 35 ? NUI_PATH_ICON_BATTERY_2 :
         charge >= 10 ? NUI_PATH_ICON_BATTERY_1 : NUI_PATH_ICON_BATTERY_0;
-    const enum nui_path_icon status[] = {NUI_PATH_ICON_WIFI_3, NUI_PATH_ICON_VOLUME_3, NUI_PATH_ICON_BELL,
+    const enum nui_path_icon vol_icon = a->settings.muted || !a->settings.volume ? NUI_PATH_ICON_VOLUME_0 :
+        a->settings.volume < 35 ? NUI_PATH_ICON_VOLUME_1 :
+        a->settings.volume < 70 ? NUI_PATH_ICON_VOLUME_2 : NUI_PATH_ICON_VOLUME_3;
+    const enum nui_path_icon status[] = {NUI_PATH_ICON_WIFI_3, vol_icon, NUI_PATH_ICON_BELL,
                                         battery, NUI_PATH_ICON_POWER};
-    const int right[] = {276, 232, 188, 143, 40};
-    for (unsigned i = 0; i < sizeof(status) / sizeof(*status); ++i)
-        canvas_icon_path(c, screen, status[i], w - right[i], 11, ICON_SIZE, INK);
+    const int right[] = {316, 272, 228, 143, 40};
+    const unsigned pop_map[] = {ORBIT_POPOVER_NET, ORBIT_POPOVER_AUDIO, ORBIT_POPOVER_NOTIFY, 0, ORBIT_POPOVER_POWER};
+    for (unsigned i = 0; i < sizeof(status) / sizeof(*status); ++i) {
+        uint32_t col = (pop_map[i] && a->settings.popover == pop_map[i]) ? RED : INK;
+        canvas_icon_path(c, screen, status[i], w - right[i], 11, ICON_SIZE, col);
+    }
     const enum nui_icon nav[] = {NUI_ICON_HOME, NUI_ICON_SYNC, NUI_ICON_DOCUMENT, NUI_ICON_PHOTO,
                                  NUI_ICON_DOWNLOAD, NUI_ICON_MUSIC, NUI_ICON_VIDEO};
     float step = sidebar_step(a), y = top(a) - 1 + NAV_TOP;
@@ -550,26 +556,33 @@ static void icons(orbit_host *a, nui_rect screen)
                 a->home_room == ORBIT_ROOM_DATA ? INK : MUTED);
     if (orbit_files_room(a->home_room))
         orbit_files_icons(a, screen);
-    if (a->home_room)
+    if (a->home_room || a->settings.locked)
         return;
+    const nui_rect pop = orbit_settings_popover_bounds(a);
     const nui_rect boxes[] = {hardware_box(a), orbit_home_list(a), lower_card(a, 0), lower_card(a, 1), lower_card(a, 2)};
     const enum nui_icon headers[] = {NUI_ICON_CHIP, NUI_ICON_TASKS, NUI_ICON_DATABASE, NUI_ICON_PULSE, NUI_ICON_BOLT};
-    for (unsigned i = 0; i < 5; ++i)
-        canvas_icon(c, screen, headers[i], boxes[i].x + (i < 2 ? 28 : 25),
-                    boxes[i].y + (i < 2 ? 22 : 17), 20, RED);
+    for (unsigned i = 0; i < 5; ++i) {
+        float ix = boxes[i].x + (i < 2 ? 28 : 25), iy = boxes[i].y + (i < 2 ? 22 : 17);
+        if (!pop.width || !contains(pop, ix + 10, iy + 10))
+            canvas_icon(c, screen, headers[i], ix, iy, 20, RED);
+    }
     nui_rect button = add_task(boxes[1]);
-    canvas_icon(c, screen, NUI_ICON_PLUS, button.x + 12,
-                button.y + (button.height - BUTTON_ICON) * .5f, BUTTON_ICON, INK);
+    float px = button.x + 12, py = button.y + (button.height - BUTTON_ICON) * .5f;
+    if (!pop.width || !contains(pop, px + BUTTON_ICON * .5f, py + BUTTON_ICON * .5f))
+        canvas_icon(c, screen, NUI_ICON_PLUS, px, py, BUTTON_ICON, INK);
     if (!a->home_editing)
         for (unsigned i = 0; i < orbit_home_rows(a) && i + a->note_scroll < a->note_count; ++i)
-            if (a->notes[a->note_count - i - a->note_scroll - 1].done == 1)
-                canvas_icon(c, screen, NUI_ICON_CHECK, boxes[1].x + 29,
-                            boxes[1].y + TASK_TOP + (i + .5f) * task_step(a) - 8, 16, INK);
+            if (a->notes[a->note_count - i - a->note_scroll - 1].done == 1) {
+                float cx = boxes[1].x + 29, cy = boxes[1].y + TASK_TOP + (i + .5f) * task_step(a) - 8;
+                if (!pop.width || !contains(pop, cx + 8, cy + 8))
+                    canvas_icon(c, screen, NUI_ICON_CHECK, cx, cy, 16, INK);
+            }
     const enum nui_icon controls[] = {NUI_ICON_FOCUS, NUI_ICON_DISPLAY, NUI_ICON_SETTINGS, NUI_ICON_SYNC};
     for (unsigned i = 0; i < 4; ++i) {
         nui_rect tile = quick_button(a, i);
-        canvas_icon(c, screen, controls[i], tile.x + (tile.width < 128 ? 8 : 12),
-                    tile.y + (tile.height - BUTTON_ICON) * .5f, BUTTON_ICON, INK);
+        float tx = tile.x + (tile.width < 128 ? 8 : 12), ty = tile.y + (tile.height - BUTTON_ICON) * .5f;
+        if (!pop.width || !contains(pop, tx + BUTTON_ICON * .5f, ty + BUTTON_ICON * .5f))
+            canvas_icon(c, screen, controls[i], tx, ty, BUTTON_ICON, INK);
     }
 }
 
@@ -596,6 +609,10 @@ void orbit_home_effects(orbit_host *a)
     icons(a, screen);
     if (a->home_room == HOME_UPDATES)
         orbit_update_room_effects(a, dashboard(a));
+    else if (a->home_room == HOME_SYSTEM)
+        orbit_settings_system_effects(a, dashboard(a));
+    else if (a->home_room == HOME_DISPLAY)
+        orbit_settings_display_effects(a, dashboard(a));
     nui_rect dock = orbit_dock_bounds(a);
     canvas_glow(c, (nui_rect){(dock.x + 25)*s, (dock.y + dock.height)*s, (dock.width - 50)*s, 1},
                 (nui_rect){0,(dock.y + dock.height)*s,a->width,11*s}, c->pil_tasarrufu ? 2 : 4, 0xe5192658u);
@@ -606,6 +623,7 @@ void orbit_home_effects(orbit_host *a)
     }
     if (!a->focus_mode)
         canvas_particles(c, &a->burst, a->frame_time);
+    orbit_settings_popover_effects(a, screen);
     if (a->devtools) {
         VkRect2D damage = a->gpu_damage.rect;
         nui_rect heat = {damage.offset.x, damage.offset.y, damage.extent.width, damage.extent.height};
@@ -671,6 +689,19 @@ int orbit_home_click(orbit_host *a, float x, float y, uint32_t action)
     y /= s;
     if (action != NPI_UP && action != NPI_MIDDLE)
         return 0;
+    if (orbit_settings_popover_click(a, x, y, action))
+        return 1;
+    if (action == NPI_UP && y < 44) {
+        const unsigned pops[4] = {ORBIT_POPOVER_NET, ORBIT_POPOVER_AUDIO, ORBIT_POPOVER_NOTIFY, ORBIT_POPOVER_POWER};
+        for (unsigned i = 0; i < 4; ++i) {
+            if (contains(orbit_home_status_item(a, i), x, y)) {
+                orbit_settings_popover_toggle(a, pops[i]);
+                return 1;
+            }
+        }
+        orbit_settings_popover_close(a);
+        return 0;
+    }
     float step = sidebar_step(a);
     if (action == NPI_UP && contains((nui_rect){SIDE, top(a) - 1 + NAV_TOP, sidebar(a), 7 * step}, x, y)) {
         open_room(a, (unsigned)((y - top(a) + 1 - NAV_TOP) / step));
@@ -682,20 +713,12 @@ int orbit_home_click(orbit_host *a, float x, float y, uint32_t action)
     }
     if (a->home_room == HOME_UPDATES)
         return orbit_update_room_click(a, dashboard(a), x, y, action);
+    if (a->home_room == HOME_SYSTEM)
+        return orbit_settings_system_click(a, dashboard(a), x, y, action);
+    if (a->home_room == HOME_DISPLAY)
+        return orbit_settings_display_click(a, dashboard(a), x, y, action);
     if (orbit_files_room(a->home_room))
         return orbit_files_click(a, x, y, action);
-    if (a->home_room) {
-        nui_rect area = dashboard(a);
-        if (action == NPI_UP && y >= area.y + 16 && y <= area.y + 44 && x >= area.x + area.width - 75)
-            open_room(a, 0);
-        if (action == NPI_UP && x >= area.x + 18 && x <= area.x + 236 && y >= area.y + 107 && y <= area.y + 142) {
-            if (a->home_room == HOME_DISPLAY)
-                a->canvas.pil_tasarrufu ^= 1u;
-            else if (a->home_room == HOME_SYSTEM)
-                a->devtools ^= 1u;
-        }
-        return 1;
-    }
     nui_rect list = orbit_home_list(a);
     if (contains(list, x, y)) {
         if (action == NPI_UP && contains(add_task(list), x, y)) {
