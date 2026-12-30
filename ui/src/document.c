@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { NODE_LIMIT = 64, ROW_LIMIT = 64, ROW_BYTES = 256, LABEL_BYTES = 96, DIM_LIMIT = 8192, IMAGE_SIDE = NUI_TRACKS };
+enum { NODE_LIMIT = 96, ROW_LIMIT = 64, ROW_BYTES = 256, LABEL_BYTES = 96, DIM_LIMIT = 8192, IMAGE_SIDE = NUI_TRACKS };
 enum {
     WINDOW = 1, CARD, TABLE, BUTTON, LIST, BOX, TEXT, SWITCH, TABS, PROGRESS, IMAGE,
     ROW, COLUMN, GRID, SIDEBAR, TOPBAR, DIVIDER, SCROLL_LIST, TEXT_ENTRY, PASSWORD,
@@ -319,7 +319,7 @@ static np_status NP_CALL record_node(np_context *ctx, const np_api_v1 *api, cons
     uint32_t id;
     uint32_t *dest[] = {&id, &node.parent, &node.kind, &node.anchor, &node.width, &node.height,
                         &node.effect, &node.visible, &node.events};
-    const uint32_t limits[] = {NODE_LIMIT, NODE_LIMIT, length == 14 ? IMAGE : FORM, 7, DIM_LIMIT, DIM_LIMIT, 5, 1, 3};
+    const uint32_t limits[] = {NODE_LIMIT, NODE_LIMIT, length == 14 ? IMAGE : FORM, 7, DIM_LIMIT, DIM_LIMIT, 5, 1, 7};
     for (uint32_t i = 0; i < sizeof(dest) / sizeof(dest[0]); i++) {
         status = integer(ctx, api, fields[i], limits[i], dest[i]);
         if (status != NP_OK) return status;
@@ -1237,7 +1237,7 @@ static nui_status run_event(nui_document *document, uint32_t id, uint32_t change
     document->input_override = scalar;
     document->input_node = id;
     document->input_value = value;
-    nui_status status = evaluate(document, change == 2 ? 2 * NODE_LIMIT + id + 1 : id * 2 + change);
+    nui_status status = evaluate(document, change == 2 ? 257 + id : id * 2 + change);
     document->input_override = false;
     if (status != NUI_OK && scalar) update_value(document, node, &node->props);
     return status;

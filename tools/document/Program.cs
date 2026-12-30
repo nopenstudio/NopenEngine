@@ -43,7 +43,7 @@ try
         if (node.Click)
             output.AppendLine($"((>> olay seç) = {node.Id * 2}) ise {{ {node.ConfirmAction ?? $">> {node.Path}'daki tıkla."} }}");
         if (node.Submit)
-            output.AppendLine($"((>> olay seç) = {129 + node.Id}) ise {{ >> {node.Path}'daki gönder. }}");
+            output.AppendLine($"((>> olay seç) = {257 + node.Id}) ise {{ >> {node.Path}'daki gönder. }}");
         if (node.Change)
             output.AppendLine($"((>> olay seç) = {node.Id * 2 + 1}) ise {{ >> {node.Path}'daki değiş. }}");
     }
@@ -68,7 +68,7 @@ try
 
     void Add(V07ObjectDeclStmt node, string owner, uint parent, int depth, string? dialog = null, string[]? hooks = null)
     {
-        if (nodes.Count == 64 || depth == 24)
+        if (nodes.Count == 96 || depth == 24)
             throw new ArgumentException("Arayüzün bileşen sınırı aşıldı.");
         string path = owner.Length == 0 ? node.RawName : owner + "'daki " + node.RawName;
         uint id = (uint)nodes.Count + 1;
