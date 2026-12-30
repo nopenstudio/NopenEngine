@@ -44,3 +44,29 @@ jobs:
           LSAN_OPTIONS: exitcode=23
         run: |
           make -j2 NOPEN_SCRIPT=toolchain/NopenScript BUILD=build/sanitized SANITIZE=1 test test-modern test-runtime test-templates test-readback test-icons
+
+  android-ndk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: nopenstudio/NopenScript
+          ref: 4f4545c9e21d5c29c31b86c5668bd8926a364039
+          path: toolchain/NopenScript
+      - uses: actions/checkout@v4
+        with:
+          repository: freetype/freetype
+          ref: 42608f77f20749dd6ddc9e0536788eaad70ea4b5
+          path: toolchain/freetype
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq glslang-tools ninja-build
+          sdkmanager 'ndk;27.2.12479018'
+      - name: Link Android Vulkan surface on both ABIs
+        run: android/verify-build.sh
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          NOPEN_SCRIPT: ${{ github.workspace }}/toolchain/NopenScript
+          FREETYPE_SOURCE: ${{ github.workspace }}/toolchain/freetype

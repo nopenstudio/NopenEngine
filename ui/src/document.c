@@ -1068,10 +1068,8 @@ static nui_status evaluate(nui_document *document, uint32_t event)
     return NUI_OK;
 }
 
-nui_status nui_document_open(const char *app_path, const char *library_path, nui_document **out,
-                             char *diagnostic, uint32_t capacity)
+static nui_status open_document(nui_document **out)
 {
-    if (!app_path || !library_path || !out || (capacity && !diagnostic)) return NUI_INVALID;
     nui_document *document = calloc(1, sizeof(*document));
     if (!document) return NUI_NOMEM;
     nui_status status = nui_create(NUI_ABI_VERSION, &document->ui);
@@ -1082,20 +1080,55 @@ nui_status nui_document_open(const char *app_path, const char *library_path, nui
     }
     if (status == NUI_OK) {
         nopen_embed_set_limits(document->runtime, 60000, 4u * 1024u * 1024u, 64);
-        if (!nopen_embed_register_native(document->runtime, "nopen.ui.tree", &module, document) ||
-            !nopen_embed_add_lib_file(document->runtime, library_path) ||
-            !nopen_embed_load_app_file(document->runtime, app_path)) {
-            snprintf(document->error, sizeof(document->error), "%s", nopen_embed_last_error(document->runtime));
+        if (!nopen_embed_register_native(document->runtime, "nopen.ui.tree", &module, document))
             status = NUI_RUNTIME_ERROR;
-        } else status = evaluate(document, 0);
+    }
+    *out = document;
+    return status;
+}
+
+static nui_status finish_open(nui_document *document, bool loaded, nui_status status,
+                              nui_document **out, char *diagnostic, uint32_t capacity)
+{
+    if (status == NUI_OK) status = loaded ? evaluate(document, 0) : NUI_RUNTIME_ERROR;
+    if (status == NUI_RUNTIME_ERROR && document->runtime && !document->error[0]) {
+        snprintf(document->error, sizeof(document->error), "%s", nopen_embed_last_error(document->runtime));
     }
     if (status != NUI_OK) {
-        if (capacity) snprintf(diagnostic, capacity, "NopenUI (%u): %s", status, document->error);
+        if (capacity) snprintf(diagnostic, capacity, "NopenUI (%u): %s", status,
+                               document ? document->error : "");
         nui_document_close(document);
         return status;
     }
     *out = document;
     return NUI_OK;
+}
+
+nui_status nui_document_open(const char *app_path, const char *library_path, nui_document **out,
+                             char *diagnostic, uint32_t capacity)
+{
+    if (!app_path || !library_path || !out || (capacity && !diagnostic)) return NUI_INVALID;
+    nui_document *document = NULL;
+    nui_status status = open_document(&document);
+    bool loaded = status == NUI_OK && nopen_embed_add_lib_file(document->runtime, library_path) &&
+                  nopen_embed_load_app_file(document->runtime, app_path);
+    return finish_open(document, loaded, status, out, diagnostic, capacity);
+}
+
+nui_status nui_document_open_memory(nui_document_package app, const nui_document_package *libraries,
+                                    size_t count, nui_document **out, char *diagnostic, uint32_t capacity)
+{
+    if (!app.bytes || !app.length || (count && !libraries) || !out || (capacity && !diagnostic))
+        return NUI_INVALID;
+    nui_document *document = NULL;
+    nui_status status = open_document(&document);
+    bool loaded = status == NUI_OK;
+    for (size_t i = 0; i < count && loaded; i++) {
+        loaded = libraries[i].bytes && libraries[i].length &&
+            nopen_embed_add_lib_bytes(document->runtime, libraries[i].bytes, libraries[i].length);
+    }
+    if (loaded) loaded = nopen_embed_load_app_bytes(document->runtime, app.bytes, app.length);
+    return finish_open(document, loaded, status, out, diagnostic, capacity);
 }
 
 void nui_document_close(nui_document *document)
