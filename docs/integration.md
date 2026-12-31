@@ -97,3 +97,20 @@ duvar kâğıdı çözümleme yolu libjpeg-turbo gerektirir.
 
 `nui_vk_load_wallpaper` sRGB duvar kâğıdını cihazda saklar. Arka plan örneği görünüm oranını koruyarak
 ekranı doldurur ve camın alt katmanında da kullanılır. Kısmi çizimde aynı doku örneklenir.
+
+## Android yüzeyi
+
+Android uygulamaları `android/CMakeLists.txt` dizinini `nopen_runtime` ve
+FreeType CMake hedeflerinden sonra ekler. `nui_document_open_memory` belgeyi
+uygulama belleğindeki APP ve NBL paketlerinden yükler.
+`nui_android_surface` her Android yüzey değişiminde çağrılır. Yüzeyi
+ayırmak için pencere olarak `NULL` verilir. Belge ve sunucu aynı UI
+iş parçacığına aittir. `nui_android_frame` değişmeyen belgeyi tekrar çizmez
+ve beklenebilecek süreyi döndürür. Donanım Vulkan yüzeyi açılamazsa
+çağıran uygulama hata sonucunu kullanıcıya sunabilir.
+
+Metin girişinde Enter, `NUI_SUBMIT` üretir. Belge şablonundaki
+`gönder` fiili bu olaya bağlanır. Bir pencere `renk düzeni` fiiliyle
+11 RGB tamsayısından oluşan palet verebilir. Renk sırası tuval, yüzey,
+yükselti, kart, vurgu, tehlike, başarı, metin, ikincil metin, çizgi,
+vurgu üstü metindir.

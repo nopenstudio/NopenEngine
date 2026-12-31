@@ -76,7 +76,7 @@ typedef struct {
 } nui_input;
 
 typedef uint32_t nui_event_kind;
-enum { NUI_CLICK = 1, NUI_CHANGED, NUI_FOCUS_IN, NUI_FOCUS_OUT, NUI_VALUE_CHANGED };
+enum { NUI_CLICK = 1, NUI_CHANGED, NUI_FOCUS_IN, NUI_FOCUS_OUT, NUI_VALUE_CHANGED, NUI_SUBMIT };
 typedef struct { nui_event_kind kind; nui_handle source; } nui_event;
 
 /* Callback arguments are borrowed for the callback only. Callbacks cannot reenter

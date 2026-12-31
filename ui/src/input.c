@@ -344,6 +344,11 @@ static nui_status keyboard(nui_context *ui, const nui_input *input)
         return activate(ui, ui->focus);
     if (node->kind != NUI_TEXTBOX || ui->preedit_bytes)
         return NUI_OK;
+    if (input->key == NUI_KEY_ENTER && !(input->modifiers & NUI_MOD_REPEAT)) {
+        if (ui->event_count == NUI_EVENTS) return NUI_LIMIT;
+        nui_event_push(ui, NUI_SUBMIT, ui->focus);
+        return NUI_OK;
+    }
     ui->caret_epoch = ui->now + 1;
     uint32_t caret = node->caret, next = caret;
     uint32_t start = caret < node->anchor ? caret : node->anchor;

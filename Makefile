@@ -125,7 +125,7 @@ TEMPLATE_APPS := $(addprefix $(BUILD_DIR)/,document-ayarlar.app document-dosyala
 .PHONY: document-apps
 document-apps: $(DOCUMENT_APPS) $(TEMPLATE_APPS)
 
-$(DOCUMENT_COMPILER): tools/document/Program.cs tools/document/NopenUI.Document.csproj $(COMPILER_DLL)
+$(DOCUMENT_COMPILER): $(wildcard tools/document/*.cs) tools/document/NopenUI.Document.csproj $(COMPILER_DLL)
 	$(DOTNET) build tools/document/NopenUI.Document.csproj -c Release -o "$(dir $@)" \
 		--artifacts-path "$(BUILD_DIR)/document-dotnet" -p:NopenCompiler="$(COMPILER_DLL)" -nologo
 

@@ -67,6 +67,7 @@ Nesne oluştur Bileşen: {
     Devre Dışı: 0.
     Yeni Devre Dışı: 0.
     Tema Seçimi: 0.
+    Tema Renkleri: [].
     Yeni Tema Seçimi: 0.
     Odak İsteği: 0.
     Kaydırma İsteği: 0.
@@ -99,7 +100,7 @@ Nesne oluştur Bileşen: {
         [Sıra, Üst, Tür, Konum, Genişlik, Yükseklik, Görünüm, Görünür, Olaylar, Ölçü, Başlık, Ad, İçerik,
          [Yeni Konum, Yeni En, Yeni Boy, Yeni Efekt, Yeni Görünürlük, Yeni Ölçü, Yeni Başlık],
          [Simge Adı, Ara, Kenar, Sütun Sayısı, Satır Sayısı, Alt Sınır, Üst Sınır, Adım, Rol Seçimi, Renk Değeri, Devre Dışı, Tema Seçimi,
-          [Yeni Simge Adı, Yeni Ara, Yeni Kenar, Yeni Sütun Sayısı, Yeni Satır Sayısı, Yeni Alt Sınır, Yeni Üst Sınır, Yeni Adım, Yeni Rol Seçimi, Yeni Renk Değeri, Yeni Devre Dışı, Yeni Tema Seçimi], Odak İsteği, Kaydırma İsteği, Kaydırma Konumu]] >> Köprü'deki düğüm.
+          [Yeni Simge Adı, Yeni Ara, Yeni Kenar, Yeni Sütun Sayısı, Yeni Satır Sayısı, Yeni Alt Sınır, Yeni Üst Sınır, Yeni Adım, Yeni Rol Seçimi, Yeni Renk Değeri, Yeni Devre Dışı, Yeni Tema Seçimi], Odak İsteği, Kaydırma İsteği, Kaydırma Konumu, Tema Renkleri]] >> Köprü'deki düğüm.
     }
     Fiil oluştur sabitle: Tam Yer { Konum: Yer. Yeni Konum: 1. }
     Fiil oluştur yükselt: Tam Boy { Yükseklik: Boy. Yeni Boy: 1. }
@@ -122,6 +123,7 @@ Nesne oluştur Bileşen: {
     Fiil oluştur rol: Tam Seçim { Rol Seçimi: Seçim. Yeni Rol Seçimi: 1. }
     Fiil oluştur renk: Tam Seçim { Renk Değeri: Seçim. Yeni Renk Değeri: 1. }
     Fiil oluştur tema: Tam Seçim { Tema Seçimi: Seçim. Yeni Tema Seçimi: 1. }
+    Fiil oluştur renk düzeni: Liste Renkler { Tema Renkleri: Renkler. }
     Fiil oluştur değer: Tam Adet { Ölçü: Adet. Yeni Ölçü: 1. }
     Fiil oluştur aralık: Tam Alt, Tam Üst, Tam Basamak {
         Alt Sınır: Alt. Üst Sınır: Üst. Adım: Basamak.

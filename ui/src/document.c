@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { NODE_LIMIT = 64, ROW_LIMIT = 64, ROW_BYTES = 256, LABEL_BYTES = 96, DIM_LIMIT = 8192, IMAGE_SIDE = NUI_TRACKS };
+enum { NODE_LIMIT = 96, ROW_LIMIT = 64, ROW_BYTES = 256, LABEL_BYTES = 96, DIM_LIMIT = 8192, IMAGE_SIDE = NUI_TRACKS };
 enum {
     WINDOW = 1, CARD, TABLE, BUTTON, LIST, BOX, TEXT, SWITCH, TABS, PROGRESS, IMAGE,
     ROW, COLUMN, GRID, SIDEBAR, TOPBAR, DIVIDER, SCROLL_LIST, TEXT_ENTRY, PASSWORD,
@@ -25,7 +25,8 @@ typedef struct {
     uint32_t parent, kind, anchor, width, height, effect, visible, events;
     int32_t value, option[OPTION_COUNT];
     uint32_t focus, scroll, scroll_at;
-    bool effect_set, visible_set, value_set;
+    bool effect_set, visible_set, value_set, custom_palette;
+    nui_tokens palette;
     char icon[LABEL_BYTES + 1];
     char title[NUI_TEXT_LIMIT + 1], label[LABEL_BYTES + 1];
 } description;
@@ -251,11 +252,12 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
 {
     enum { OPTION_FIELDS = OPTION_COUNT + 5 };
     const int32_t limits[OPTION_COUNT] = {128, 128, 16, 16, 100000, 100000, 200000, 6, 0xffffff, 1, 2};
-    np_token fields[OPTION_FIELDS];
+    np_token fields[OPTION_FIELDS + 1];
     uint32_t count;
     np_status status = api->length(ctx, options, &count);
     if (status != NP_OK) return status;
-    if (count != OPTION_FIELDS) return NP_E_TYPE;
+    if (count != OPTION_FIELDS && count != OPTION_FIELDS + 1) return NP_E_TYPE;
+    bool has_palette_field = count == OPTION_FIELDS + 1;
     for (uint32_t i = 0; i < count; i++) {
         status = api->at(ctx, options, i + 1, &fields[i]);
         if (status != NP_OK) return status;
@@ -285,7 +287,22 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
     status = integer(ctx, api, fields[OPTION_COUNT + 2], 1, &next->focus);
     if (status == NP_OK) status = integer(ctx, api, fields[OPTION_COUNT + 3], 1, &next->scroll);
     if (status == NP_OK) status = integer(ctx, api, fields[OPTION_COUNT + 4], DIM_LIMIT, &next->scroll_at);
-    return status;
+    if (status != NP_OK || !has_palette_field) return status;
+    status = api->length(ctx, fields[OPTION_FIELDS], &count);
+    if (status != NP_OK || count == 0) return status;
+    if (count != 11 || next->parent != 0) return NP_E_RANGE;
+    uint32_t colors[11];
+    for (uint32_t i = 0; i < count; i++) {
+        np_token color;
+        status = api->at(ctx, fields[OPTION_FIELDS], i + 1, &color);
+        if (status == NP_OK) status = integer(ctx, api, color, 0xffffffu, &colors[i]);
+        if (status != NP_OK) return status;
+        colors[i] = (colors[i] << 8) | 255u;
+    }
+    next->palette = (nui_tokens){colors[0], colors[1], colors[2], colors[3], colors[4], colors[5],
+                                 colors[6], colors[7], colors[8], colors[9], colors[10]};
+    next->custom_palette = true;
+    return NP_OK;
 }
 
 static np_status named_node(nui_document *, np_context *, const np_api_v1 *, np_token, uint32_t *);
@@ -319,7 +336,7 @@ static np_status NP_CALL record_node(np_context *ctx, const np_api_v1 *api, cons
     uint32_t id;
     uint32_t *dest[] = {&id, &node.parent, &node.kind, &node.anchor, &node.width, &node.height,
                         &node.effect, &node.visible, &node.events};
-    const uint32_t limits[] = {NODE_LIMIT, NODE_LIMIT, length == 14 ? IMAGE : FORM, 7, DIM_LIMIT, DIM_LIMIT, 5, 1, 3};
+    const uint32_t limits[] = {NODE_LIMIT, NODE_LIMIT, length == 14 ? IMAGE : FORM, 7, DIM_LIMIT, DIM_LIMIT, 5, 1, 7};
     for (uint32_t i = 0; i < sizeof(dest) / sizeof(dest[0]); i++) {
         status = integer(ctx, api, fields[i], limits[i], dest[i]);
         if (status != NP_OK) return status;
@@ -540,7 +557,8 @@ static nui_status decorate(nui_context *ui, nui_handle control, const descriptio
                props->kind == PASSWORD || props->kind == BADGE) {
         for (unsigned i = 0; i < 4; i++) style.corner[i] = 8;
     }
-    if (props->kind >= SETTINGS && props->kind <= FORM) style.tone = NUI_TONE_CANVAS;
+    if ((props->kind >= SETTINGS && props->kind <= FORM) ||
+        (props->kind == WINDOW && props->custom_palette)) style.tone = NUI_TONE_CANVAS;
     if (props->kind == SELECT || props->kind == CHECKBOX) style.flags |= NUI_TEXT_START;
     if (props->effect == 1) {
         style.tone = NUI_TONE_SURFACE;
@@ -1027,8 +1045,15 @@ static nui_status evaluate(nui_document *document, uint32_t event)
             node->toast_pending = next->visible;
             node->toast_until = 0;
         }
-        if (i == 1 && next->option[THEME] != old->option[THEME]) {
-            status = apply_theme(document, next->option[THEME]);
+        if (i == 1) {
+            if (next->custom_palette &&
+                (!old->custom_palette || memcmp(&next->palette, &old->palette, sizeof(next->palette))))
+                status = nui_set_tokens(document->ui, &next->palette);
+            else if (!next->custom_palette &&
+                     (old->custom_palette || next->option[THEME] != old->option[THEME]))
+                status = apply_theme(document, next->option[THEME]);
+            else
+                status = NUI_OK;
             if (status != NUI_OK) return status;
         }
         if (first || strcmp(next->title, old->title) || (next->kind == SELECT && next->value != old->value)) {
@@ -1068,10 +1093,8 @@ static nui_status evaluate(nui_document *document, uint32_t event)
     return NUI_OK;
 }
 
-nui_status nui_document_open(const char *app_path, const char *library_path, nui_document **out,
-                             char *diagnostic, uint32_t capacity)
+static nui_status open_document(nui_document **out)
 {
-    if (!app_path || !library_path || !out || (capacity && !diagnostic)) return NUI_INVALID;
     nui_document *document = calloc(1, sizeof(*document));
     if (!document) return NUI_NOMEM;
     nui_status status = nui_create(NUI_ABI_VERSION, &document->ui);
@@ -1082,20 +1105,65 @@ nui_status nui_document_open(const char *app_path, const char *library_path, nui
     }
     if (status == NUI_OK) {
         nopen_embed_set_limits(document->runtime, 60000, 4u * 1024u * 1024u, 64);
-        if (!nopen_embed_register_native(document->runtime, "nopen.ui.tree", &module, document) ||
-            !nopen_embed_add_lib_file(document->runtime, library_path) ||
-            !nopen_embed_load_app_file(document->runtime, app_path)) {
-            snprintf(document->error, sizeof(document->error), "%s", nopen_embed_last_error(document->runtime));
+        if (!nopen_embed_allow_policy(document->runtime, "ne", "ekran", 1) ||
+            !nopen_embed_register_native(document->runtime, "nopen.ui.tree", &module, document))
             status = NUI_RUNTIME_ERROR;
-        } else status = evaluate(document, 0);
+    }
+    *out = document;
+    return status;
+}
+
+static nui_status finish_open(nui_document *document, bool loaded, nui_status status,
+                              nui_document **out, char *diagnostic, uint32_t capacity)
+{
+    if (status == NUI_OK) status = loaded ? evaluate(document, 0) : NUI_RUNTIME_ERROR;
+    if (status == NUI_RUNTIME_ERROR && document->runtime && !document->error[0]) {
+        snprintf(document->error, sizeof(document->error), "%s", nopen_embed_last_error(document->runtime));
     }
     if (status != NUI_OK) {
-        if (capacity) snprintf(diagnostic, capacity, "NopenUI (%u): %s", status, document->error);
+        if (capacity) snprintf(diagnostic, capacity, "NopenUI (%u): %s", status,
+                               document ? document->error : "");
         nui_document_close(document);
         return status;
     }
     *out = document;
     return NUI_OK;
+}
+
+nui_status nui_document_open(const char *app_path, const char *library_path, nui_document **out,
+                             char *diagnostic, uint32_t capacity)
+{
+    if (!app_path || !library_path || !out || (capacity && !diagnostic)) return NUI_INVALID;
+    nui_document *document = NULL;
+    nui_status status = open_document(&document);
+    bool loaded = status == NUI_OK && nopen_embed_add_lib_file(document->runtime, library_path) &&
+                  nopen_embed_load_app_file(document->runtime, app_path);
+    return finish_open(document, loaded, status, out, diagnostic, capacity);
+}
+
+nui_status nui_document_open_memory(nui_document_package app, const nui_document_package *libraries,
+                                    size_t count, nui_document **out, char *diagnostic, uint32_t capacity)
+{
+    return nui_document_open_hosted(app, libraries, count, NULL, NULL, out, diagnostic, capacity);
+}
+
+nui_status nui_document_open_hosted(nui_document_package app, const nui_document_package *libraries,
+                                    size_t count, nui_document_host configure, void *context,
+                                    nui_document **out, char *diagnostic, uint32_t capacity)
+{
+    if (!app.bytes || !app.length || (count && !libraries) || !out || (capacity && !diagnostic))
+        return NUI_INVALID;
+    nui_document *document = NULL;
+    nui_status status = open_document(&document);
+    if (status == NUI_OK && configure && !configure(document->runtime, context))
+        status = NUI_RUNTIME_ERROR;
+    bool loaded = status == NUI_OK;
+    for (size_t i = 0; i < count && loaded; i++) {
+        loaded = libraries[i].bytes && libraries[i].length &&
+            nopen_embed_add_lib_bytes(document->runtime, libraries[i].bytes, libraries[i].length);
+    }
+    if (loaded) loaded = nopen_embed_load_app_bytes(document->runtime, app.bytes, app.length);
+    return finish_open(document, loaded, status, out, diagnostic, capacity);
 }
 
 void nui_document_close(nui_document *document)
@@ -1204,7 +1272,7 @@ static nui_status run_event(nui_document *document, uint32_t id, uint32_t change
     document->input_override = scalar;
     document->input_node = id;
     document->input_value = value;
-    nui_status status = evaluate(document, id * 2 + change);
+    nui_status status = evaluate(document, change == 2 ? 257 + id : id * 2 + change);
     document->input_override = false;
     if (status != NUI_OK && scalar) update_value(document, node, &node->props);
     return status;
@@ -1236,7 +1304,8 @@ nui_status nui_document_input(nui_document *document, const nui_input *input)
     if (status != NUI_OK) return status;
     nui_event event;
     while (nui_poll(document->ui, &event) == NUI_OK) {
-        if (event.kind != NUI_CLICK && event.kind != NUI_CHANGED && event.kind != NUI_VALUE_CHANGED) continue;
+        if (event.kind != NUI_CLICK && event.kind != NUI_CHANGED &&
+            event.kind != NUI_VALUE_CHANGED && event.kind != NUI_SUBMIT) continue;
         uint32_t selection = document->select;
         if (selection && event.kind == NUI_CLICK) {
             const component *list = &document->nodes[selection];
@@ -1253,7 +1322,7 @@ nui_status nui_document_input(nui_document *document, const nui_input *input)
             if (node->control != event.source) continue;
             if (node->props.kind == SELECT && event.kind == NUI_CLICK && node->row_count)
                 status = choose_popup(document, i);
-            uint32_t change = event.kind != NUI_CLICK;
+            uint32_t change = event.kind == NUI_SUBMIT ? 2u : event.kind != NUI_CLICK;
             bool scalar = event.kind == NUI_VALUE_CHANGED && scalar_control(node->props.kind);
             if (status == NUI_OK)
                 status = run_event(document, i, change, scalar, scalar ? input_value(document, node) : 0);

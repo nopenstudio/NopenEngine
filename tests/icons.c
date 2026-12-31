@@ -13,7 +13,7 @@
     } \
 } while (0)
 
-enum { GRID = 8, MAX_SIZE = 72 };
+enum { GRID = 9, MAX_SIZE = 72 };
 static uint8_t coverage[MAX_SIZE * MAX_SIZE];
 static uint8_t reference[GRID * MAX_SIZE * GRID * MAX_SIZE];
 
@@ -102,7 +102,7 @@ static int compare(nui_vk *vk, unsigned size, unsigned width, unsigned height)
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--software"))
-        return software_grid(MAX_SIZE, argv[2]) ? (puts("PASS 64 software A8 icons"), 0) : 1;
+        return software_grid(MAX_SIZE, argv[2]) ? (printf("PASS %u software A8 icons\n", NUI_PATH_ICON_COUNT), 0) : 1;
     if (argc != 1)
         return 2;
 
@@ -117,6 +117,7 @@ int main(int argc, char **argv)
     }
     nui_vk_destroy(vk);
     if (ok)
-        puts("PASS 64 analytic SDF icons, 100/125/150/200%, 4K, LOAD_OP_LOAD pixel_diff=0, idle draw_calls=0");
+        printf("PASS %u analytic SDF icons, 100/125/150/200%%, 4K, LOAD_OP_LOAD pixel_diff=0, idle draw_calls=0\n",
+               NUI_PATH_ICON_COUNT);
     return ok ? 0 : 1;
 }
