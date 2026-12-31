@@ -557,7 +557,8 @@ static nui_status decorate(nui_context *ui, nui_handle control, const descriptio
                props->kind == PASSWORD || props->kind == BADGE) {
         for (unsigned i = 0; i < 4; i++) style.corner[i] = 8;
     }
-    if (props->kind >= SETTINGS && props->kind <= FORM) style.tone = NUI_TONE_CANVAS;
+    if ((props->kind >= SETTINGS && props->kind <= FORM) ||
+        (props->kind == WINDOW && props->custom_palette)) style.tone = NUI_TONE_CANVAS;
     if (props->kind == SELECT || props->kind == CHECKBOX) style.flags |= NUI_TEXT_START;
     if (props->effect == 1) {
         style.tone = NUI_TONE_SURFACE;

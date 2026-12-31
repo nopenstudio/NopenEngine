@@ -95,7 +95,8 @@ def c_float(value):
 def compile_icons(source, abi, destination):
     header = abi.read_text()
     ids = re.findall(r"^    NUI_PATH_ICON_([A-Z0-9_]+) = (\d+),$", header, re.MULTILINE)
-    require(len(ids) == 64 and sorted(int(index) for _, index in ids) == list(range(64)),
+    count = int(re.search(r"^    NUI_PATH_ICON_COUNT = (\d+)$", header, re.MULTILINE).group(1))
+    require(len(ids) == count and sorted(int(index) for _, index in ids) == list(range(count)),
             "invalid v1 icon id table")
     expected = {name.lower() for name, _ in ids}
     require({svg.stem for svg in source.glob("*.svg")} == expected, "SVG files and v1 icon ids differ")

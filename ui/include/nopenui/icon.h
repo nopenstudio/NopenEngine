@@ -77,7 +77,8 @@ enum nui_path_icon {
     NUI_PATH_ICON_WIFI_2 = 61,
     NUI_PATH_ICON_WIFI_3 = 62,
     NUI_PATH_ICON_WINDOW = 63,
-    NUI_PATH_ICON_COUNT = 64
+    NUI_PATH_ICON_SMILE = 64,
+    NUI_PATH_ICON_COUNT = 65
 };
 
 enum nui_icon_primitive_kind {
