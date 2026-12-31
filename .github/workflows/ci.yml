@@ -120,7 +120,7 @@ jobs:
           sudo install -m 0644 "$kernel_path" "$guest/vmlinuz"
           module_args=()
           declare -A added_modules=()
-          for driver in virtio_gpu virtio_input evdev; do
+          for driver in virtio_pci virtio_gpu virtio_input evdev; do
             plan="$(modprobe --set-version "$kernel_version" --show-depends "$driver")"
             while read -r action module _; do
               [[ "$action" == insmod ]] || continue
