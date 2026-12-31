@@ -1,6 +1,7 @@
 #ifndef NOPENUI_DOCUMENT_H
 #define NOPENUI_DOCUMENT_H
 #include "nopenui/ui.h"
+#include <stdbool.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
