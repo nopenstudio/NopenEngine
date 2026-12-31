@@ -1143,10 +1143,19 @@ nui_status nui_document_open(const char *app_path, const char *library_path, nui
 nui_status nui_document_open_memory(nui_document_package app, const nui_document_package *libraries,
                                     size_t count, nui_document **out, char *diagnostic, uint32_t capacity)
 {
+    return nui_document_open_hosted(app, libraries, count, NULL, NULL, out, diagnostic, capacity);
+}
+
+nui_status nui_document_open_hosted(nui_document_package app, const nui_document_package *libraries,
+                                    size_t count, nui_document_host configure, void *context,
+                                    nui_document **out, char *diagnostic, uint32_t capacity)
+{
     if (!app.bytes || !app.length || (count && !libraries) || !out || (capacity && !diagnostic))
         return NUI_INVALID;
     nui_document *document = NULL;
     nui_status status = open_document(&document);
+    if (status == NUI_OK && configure && !configure(document->runtime, context))
+        status = NUI_RUNTIME_ERROR;
     bool loaded = status == NUI_OK;
     for (size_t i = 0; i < count && loaded; i++) {
         loaded = libraries[i].bytes && libraries[i].length &&
