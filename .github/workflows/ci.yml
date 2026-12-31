@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nopenstudio/nopenos
-          ref: 8885cb0836b0c25cb84a4dbb4200e8b91af8187b
+          ref: 86679676cd102ed63f7a6d32faf5da0d896f4b5c
           path: toolchain/nopenos
       - uses: actions/setup-dotnet@v4
         with:
