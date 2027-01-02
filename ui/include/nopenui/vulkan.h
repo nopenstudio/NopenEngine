@@ -64,6 +64,10 @@ uint64_t nui_vk_encode_ns(const nui_vk *);
 uint32_t nui_vk_draw_calls(const nui_vk *);
 VkResult nui_vk_draw_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
                               const nui_vk_shape_v1 *, uint32_t count);
+/* Poll the in-flight fence and acquire a swapchain image without waiting.
+ * Successful suboptimal presents can continue until a real resize/out-of-date. */
+VkResult nui_vk_try_draw_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
+                                  const nui_vk_shape_v1 *, uint32_t count);
 VkResult nui_vk_read_shapes_v1(nui_vk *, uint32_t width, uint32_t height,
                               const nui_vk_shape_v1 *, uint32_t count, const void **pixels);
 

@@ -675,9 +675,11 @@ static VkResult create_swap(nui_vk *vk, uint32_t width, uint32_t height)
     VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     while (alpha < VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR && !(caps.supportedCompositeAlpha & alpha))
         alpha = (VkCompositeAlphaFlagBitsKHR)(alpha << 1);
-    status = vkDeviceWaitIdle(vk->device);
-    if (status != VK_SUCCESS)
-        return status;
+    if (vk->swap.chain) {
+        status = vkDeviceWaitIdle(vk->device);
+        if (status != VK_SUCCESS)
+            return status;
+    }
     VkSwapchainCreateInfoKHR swap = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface = vk->surface, .minImageCount = count, .imageFormat = format.format,
@@ -1163,7 +1165,8 @@ uint64_t nui_vk_encode_ns(const nui_vk *vk)
     return vk ? vk->encode_ns : 0;
 }
 
-static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *vertices, uint32_t count, int shapes)
+static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *vertices,
+                     uint32_t count, int shapes, VkBool32 paced)
 {
     if (vk)
         vk->draw_calls = 0;
@@ -1171,8 +1174,9 @@ static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *ve
         return VK_ERROR_INITIALIZATION_FAILED;
     if (!width || !height)
         return VK_NOT_READY;
-    VkResult status = vkWaitForFences(vk->device, 1, &vk->submitted, VK_TRUE, 100000000);
-    if (status == VK_TIMEOUT)
+    VkResult status = paced ? vkGetFenceStatus(vk->device, vk->submitted) :
+        vkWaitForFences(vk->device, 1, &vk->submitted, VK_TRUE, 100000000);
+    if (status == VK_TIMEOUT || status == VK_NOT_READY)
         return VK_NOT_READY;
     if (status != VK_SUCCESS)
         return status;
@@ -1193,22 +1197,23 @@ static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *ve
         vk->encode_ns = 0;
         return VK_SUCCESS;
     }
+    uint32_t image;
+    status = vkAcquireNextImageKHR(vk->device, vk->swap.chain, paced ? 0 : 100000000,
+                                   vk->acquired, VK_NULL_HANDLE, &image);
+    if (status == VK_ERROR_OUT_OF_DATE_KHR) {
+        vk->recreate = 1;
+        return VK_NOT_READY;
+    }
+    if (status == VK_TIMEOUT || status == VK_NOT_READY)
+        return VK_NOT_READY;
+    if (status != VK_SUCCESS && status != VK_SUBOPTIMAL_KHR)
+        return status;
+    int suboptimal = status == VK_SUBOPTIMAL_KHR;
     uint64_t started = nanoseconds();
     status = upload_vertices(vk, vertices, count, NULL);
     vk->encode_ns = elapsed(started);
     if (status != VK_SUCCESS)
         return status;
-    uint32_t image;
-    status = vkAcquireNextImageKHR(vk->device, vk->swap.chain, 100000000, vk->acquired, VK_NULL_HANDLE, &image);
-    if (status == VK_ERROR_OUT_OF_DATE_KHR) {
-        vk->recreate = 1;
-        return VK_NOT_READY;
-    }
-    if (status == VK_TIMEOUT)
-        return VK_NOT_READY;
-    if (status != VK_SUCCESS && status != VK_SUBOPTIMAL_KHR)
-        return status;
-    int suboptimal = status == VK_SUBOPTIMAL_KHR;
     swap_image *target = &vk->swap.images[image];
     uint64_t frame = vk->swap.frame + 1;
     VkRect2D repaint = full_rect(vk);
@@ -1252,22 +1257,28 @@ static VkResult draw(nui_vk *vk, uint32_t width, uint32_t height, const void *ve
         .swapchainCount = 1, .pSwapchains = &vk->swap.chain, .pImageIndices = &image
     };
     status = vkQueuePresentKHR(vk->queue, &present);
-    if (status == VK_ERROR_OUT_OF_DATE_KHR || status == VK_SUBOPTIMAL_KHR ||
-        (status == VK_SUCCESS && suboptimal)) {
+    if (status == VK_ERROR_OUT_OF_DATE_KHR || (!paced &&
+        (status == VK_SUBOPTIMAL_KHR || (status == VK_SUCCESS && suboptimal)))) {
         vk->recreate = 1;
         return VK_NOT_READY;
     }
-    return status;
+    return status == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : status;
 }
 
 VkResult nui_vk_draw(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_vertex *vertices, uint32_t count)
 {
-    return draw(vk, width, height, vertices, count, 0);
+    return draw(vk, width, height, vertices, count, 0, VK_FALSE);
 }
 
 VkResult nui_vk_draw_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height, const nui_vk_shape_v1 *shapes, uint32_t count)
 {
-    return draw(vk, width, height, shapes, count, 1);
+    return draw(vk, width, height, shapes, count, 1, VK_FALSE);
+}
+
+VkResult nui_vk_try_draw_shapes_v1(nui_vk *vk, uint32_t width, uint32_t height,
+                                   const nui_vk_shape_v1 *shapes, uint32_t count)
+{
+    return draw(vk, width, height, shapes, count, 1, VK_TRUE);
 }
 
 static VkResult create_offscreen(nui_vk *vk, uint32_t width, uint32_t height)

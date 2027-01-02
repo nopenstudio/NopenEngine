@@ -89,22 +89,26 @@ VkResult nui_android_surface(nui_android *host, ANativeWindow *window,
     return VK_SUCCESS;
 }
 
-VkResult nui_android_frame(nui_android *host, uint64_t monotonic_ms, uint32_t *delay_ms)
+static VkResult draw_frame(nui_android *host, uint64_t monotonic_ms, VkBool32 paced,
+                           nui_android_frame_state *state)
 {
-    if (!host || !delay_ms) return VK_ERROR_INITIALIZATION_FAILED;
-    *delay_ms = UINT32_MAX;
+    if (!host || !state) return VK_ERROR_INITIALIZATION_FAILED;
+    *state = (nui_android_frame_state){.wake_ms = UINT32_MAX};
     if (!host->renderer) return VK_SUCCESS;
 
     nui_context *ui = nui_document_ui(host->document);
-    uint32_t animating = nui_document_animate(host->document, monotonic_ms);
+    if (nui_document_animate(host->document, monotonic_ms)) state->flags |= NUI_ANDROID_FRAME_ACTIVE;
+    state->wake_ms = nui_document_wake_ms(host->document);
     uint64_t revision = nui_revision(ui);
     if (host->exposed || revision != host->painted) {
         if (!canvas_draw_modern(&host->canvas, ui, host->width, host->height, 1, 1))
             return VK_ERROR_OUT_OF_HOST_MEMORY;
-        VkResult result = nui_vk_draw_shapes_v1(host->renderer, host->width, host->height,
-                                               host->canvas.shapes, host->canvas.shape_count);
+        VkResult result = paced ? nui_vk_try_draw_shapes_v1(host->renderer, host->width, host->height,
+                                                          host->canvas.shapes, host->canvas.shape_count)
+                                : nui_vk_draw_shapes_v1(host->renderer, host->width, host->height,
+                                                       host->canvas.shapes, host->canvas.shape_count);
         if (result == VK_NOT_READY) {
-            *delay_ms = 16;
+            state->flags |= NUI_ANDROID_FRAME_RETRY;
             return VK_SUCCESS;
         }
         if (result != VK_SUCCESS) {
@@ -114,7 +118,22 @@ VkResult nui_android_frame(nui_android *host, uint64_t monotonic_ms, uint32_t *d
         host->painted = revision;
         host->exposed = false;
     }
-    uint32_t wake = nui_document_wake_ms(host->document);
-    *delay_ms = animating && wake > 16 ? 16 : wake;
     return VK_SUCCESS;
+}
+
+VkResult nui_android_frame(nui_android *host, uint64_t monotonic_ms, uint32_t *delay_ms)
+{
+    if (!delay_ms) return VK_ERROR_INITIALIZATION_FAILED;
+    nui_android_frame_state state;
+    VkResult result = draw_frame(host, monotonic_ms, VK_FALSE, &state);
+    if (result == VK_SUCCESS) {
+        if (state.flags & NUI_ANDROID_FRAME_RETRY) *delay_ms = 16;
+        else *delay_ms = (state.flags & NUI_ANDROID_FRAME_ACTIVE) && state.wake_ms > 16 ? 16 : state.wake_ms;
+    }
+    return result;
+}
+
+VkResult nui_android_frame_v2(nui_android *host, uint64_t frame_time_ns, nui_android_frame_state *state)
+{
+    return draw_frame(host, frame_time_ns / UINT64_C(1000000), VK_TRUE, state);
 }
