@@ -626,7 +626,7 @@ static nui_status label_control(nui_context *ui, nui_handle control, const descr
     uint32_t bytes = (uint32_t)strlen(props->title);
     if (text_entry(props->kind))
         return nui_set_placeholder(ui, control, props->title, bytes);
-    if (props->kind == REVEAL) return nui_set_icon_v1(ui, control, NUI_PATH_ICON_EYE);
+    if (props->kind == REVEAL) return NUI_OK;
     if (props->kind == BUTTON || props->kind == TEXT || props->kind == BADGE ||
         props->kind == CHECKBOX || props->kind == SWITCH || props->kind == TOAST || props->kind == ICON || props->kind == SELECT || field_action(props->kind))
         return nui_set_text(ui, control, props->title, bytes);
@@ -1227,9 +1227,9 @@ static nui_status evaluate(nui_document *document, uint32_t event)
             status = update_label(document, node, next);
             if (status != NUI_OK) return status;
         }
-        if (next->kind != REVEAL && (first || strcmp(next->icon, old->icon))) {
-            enum nui_path_icon icon = document_icon(next->icon);
-            if (next->icon[0] && icon == NUI_PATH_ICON_COUNT) return NUI_INVALID;
+        if (first || (next->kind != REVEAL && strcmp(next->icon, old->icon))) {
+            enum nui_path_icon icon = next->kind == REVEAL ? NUI_PATH_ICON_EYE : document_icon(next->icon);
+            if (next->kind != REVEAL && next->icon[0] && icon == NUI_PATH_ICON_COUNT) return NUI_INVALID;
             status = nui_set_icon_v1(document->ui, node->control, icon);
             if (status != NUI_OK) return status;
         }
