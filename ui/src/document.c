@@ -1227,7 +1227,7 @@ static nui_status evaluate(nui_document *document, uint32_t event)
             status = update_label(document, node, next);
             if (status != NUI_OK) return status;
         }
-        if (first || strcmp(next->icon, old->icon)) {
+        if (next->kind != REVEAL && (first || strcmp(next->icon, old->icon))) {
             enum nui_path_icon icon = document_icon(next->icon);
             if (next->icon[0] && icon == NUI_PATH_ICON_COUNT) return NUI_INVALID;
             status = nui_set_icon_v1(document->ui, node->control, icon);
