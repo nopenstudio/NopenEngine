@@ -26,6 +26,8 @@ Fiil oluştur alanı temizle: Yazı Alan { Alan >> Köprü'deki adlı temizle. }
 Fiil oluştur alanı aç: Yazı Alan { [Alan, 1] >> Köprü'deki düğüm. }
 Fiil oluştur alanı kapat: Yazı Alan { [Alan, 0] >> Köprü'deki düğüm. }
 
+Fiil oluştur alan metni yaz: Yazı Alan, Yazı İleti { [Alan, İleti] >> Köprü'deki düğüm. }
+
 Nesne oluştur Bileşen: {
     Sıra: 0.
     Tür: 0.
@@ -187,3 +189,8 @@ Pencere oluştur Ayarlar Sayfası: { Tür: 30. }
 Pencere oluştur Dosya Gezgini Şablonu: { Tür: 31. }
 Pencere oluştur Durum Paneli Şablonu: { Tür: 32. }
 Pencere oluştur Form Kartı Şablonu: { Tür: 33. }
+
+Bileşen oluştur Sekme Paneli: { Tür: 34. }
+Bileşen oluştur Alan Eylemi: { Tür: 35. Rol Seçimi: 3. }
+Alan Eylemi oluştur Yapıştırma Eylemi: { Tür: 36. Başlık: "Yapıştır". }
+Alan Eylemi oluştur Parola Gözü: { Tür: 37. Başlık: "Parolayı göster". }

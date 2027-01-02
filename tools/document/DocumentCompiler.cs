@@ -42,11 +42,11 @@ public static class DocumentCompiler
         foreach (var node in nodes)
         {
             if (node.Click)
-                output.AppendLine($"((>> olay seç) = {node.Id * 2}) ise {{ {node.ConfirmAction ?? $">> {node.Path}'daki tıkla."} }}");
+                output.AppendLine($"((>> olay seç) = {Event(node.Id, 0)}) ise {{ {node.ConfirmAction ?? $">> {node.Path}'daki tıkla."} }}");
             if (node.Submit)
-                output.AppendLine($"((>> olay seç) = {257 + node.Id}) ise {{ >> {node.Path}'daki gönder. }}");
+                output.AppendLine($"((>> olay seç) = {Event(node.Id, 2)}) ise {{ >> {node.Path}'daki gönder. }}");
             if (node.Change)
-                output.AppendLine($"((>> olay seç) = {node.Id * 2 + 1}) ise {{ >> {node.Path}'daki değiş. }}");
+                output.AppendLine($"((>> olay seç) = {Event(node.Id, 1)}) ise {{ >> {node.Path}'daki değiş. }}");
         }
         foreach (var node in nodes)
         {
@@ -69,7 +69,7 @@ public static class DocumentCompiler
 
         void Add(V07ObjectDeclStmt node, string owner, uint parent, int depth, string? dialog = null, string[]? hooks = null)
         {
-            if (nodes.Count == 96 || depth == 24)
+            if (nodes.Count == 256 || depth == 24)
                 throw new ArgumentException("Arayüzün bileşen sınırı aşıldı.");
             string path = owner.Length == 0 ? node.RawName : owner + "'daki " + node.RawName;
             uint id = (uint)nodes.Count + 1;
@@ -100,6 +100,10 @@ public static class DocumentCompiler
 
         string NameKey(string name) => normalize(string.Join(' ', name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)));
     }
+
+    // Preserve the event IDs of packages compiled before the larger node limit.
+    static uint Event(uint id, uint kind) =>
+        id <= 96 ? (kind == 2 ? 257 + id : id * 2 + kind) : 1024 + id * 4 + kind;
 
     static IEnumerable<SourceSpan> ListTypes(IEnumerable<V07Stmt> statements)
     {
