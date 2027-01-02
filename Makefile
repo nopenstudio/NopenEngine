@@ -109,7 +109,7 @@ arayuz: $(ARAYUZ_LIBRARY)
 
 $(ARAYUZ_LIBRARY): ui/script/arayuz.ns $(COMPILER_DLL) $(TREE_MANIFEST)
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(TREE_IMPORTS) \
-		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle" --export "alanı aç" --export "alanı kapat" --export "alan metni yaz"
+		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle" --export "alanı aç" --export "alanı kapat" --export "alan metni yaz" --export "sekmeyi seç"
 
 $(BUILD_DIR)/script-bridge.nbl: tests/script_bridge.ns $(COMPILER_DLL) $(MANIFEST)
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(NATIVE_IMPORTS) \
@@ -311,4 +311,4 @@ arayuz-mobile: $(MOBILE_LIBRARY) $(DOCUMENT_COMPILER)
 $(MOBILE_LIBRARY): ui/script/arayuz-mobil.ns $(COMPILER_DLL) $(TREE_MANIFEST)
 	mkdir -p "$(dir $@)"
 	$(DOTNET) "$(COMPILER_DLL)" compile "$<" --katı -o "$@" --module arayüz $(TREE_IMPORTS) \
-		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle" --export "alanı aç" --export "alanı kapat" --export "alan metni yaz"
+		--export "olay seç" --export "yazı al" --export "satır ekle" --export "alanı temizle" --export "alanı aç" --export "alanı kapat" --export "alan metni yaz" --export "sekmeyi seç"

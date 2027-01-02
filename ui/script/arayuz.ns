@@ -27,6 +27,7 @@ Fiil oluştur alanı aç: Yazı Alan { [Alan, 1] >> Köprü'deki düğüm. }
 Fiil oluştur alanı kapat: Yazı Alan { [Alan, 0] >> Köprü'deki düğüm. }
 
 Fiil oluştur alan metni yaz: Yazı Alan, Yazı İleti { [Alan, İleti] >> Köprü'deki düğüm. }
+Fiil oluştur sekmeyi seç: Yazı Alan, Tam Seçim { [Alan, [Seçim]] >> Köprü'deki düğüm. }
 
 Nesne oluştur Bileşen: {
     Sıra: 0.

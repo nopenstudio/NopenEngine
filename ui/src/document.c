@@ -62,6 +62,7 @@ struct nui_document {
     row_change additions[ROW_LIMIT];
     bool clear[NODE_LIMIT + 1], input_override;
     uint8_t visibility[NODE_LIMIT + 1];
+    uint16_t tab_selection[NODE_LIMIT + 1];
     bool write_title[NODE_LIMIT + 1];
     char titles[NODE_LIMIT + 1][NUI_TEXT_LIMIT + 1];
     uint32_t modal, select, input_node;
@@ -321,7 +322,7 @@ static np_status read_options(np_context *ctx, const np_api_v1 *api, np_token op
 
 static np_status named_node(nui_document *, np_context *, const np_api_v1 *, np_token, uint32_t *);
 
-static np_status record_visibility(nui_document *document, np_context *ctx, const np_api_v1 *api, np_token list)
+static np_status record_named_update(nui_document *document, np_context *ctx, const np_api_v1 *api, np_token list)
 {
     np_token field;
     uint32_t id, visible;
@@ -331,6 +332,19 @@ static np_status record_visibility(nui_document *document, np_context *ctx, cons
     uint32_t tag;
     uint64_t bits;
     if (status == NP_OK) status = api->inspect(ctx, field, &tag, &bits);
+    if (status == NP_OK && tag == NP_TAG_LIST) {
+        if (document->nodes[id].props.kind != TABS) return NP_E_TYPE;
+        uint32_t count, selected;
+        status = api->length(ctx, field, &count);
+        if (status != NP_OK) return status;
+        if (count != 1) return NP_E_RANGE;
+        status = api->at(ctx, field, 1, &field);
+        if (status == NP_OK) status = integer(ctx, api, field, NODE_LIMIT - 1, &selected);
+        if (status != NP_OK) return status;
+        if (nui_check_value(document->ui, document->nodes[id].control, (float)selected) != NUI_OK) return NP_E_RANGE;
+        document->tab_selection[id] = (uint16_t)(selected + 1);
+        return NP_OK;
+    }
     if (status == NP_OK && tag == NP_TAG_TEXT) {
         if (document->nodes[id].props.kind != TEXT) return NP_E_TYPE;
         status = copy_text(ctx, api, field, document->titles[id], NUI_TEXT_LIMIT);
@@ -349,7 +363,7 @@ static np_status NP_CALL record_node(np_context *ctx, const np_api_v1 *api, cons
     np_token list = call->explicit_args[0], fields[15];
     np_status status = api->length(ctx, list, &length);
     if (status != NP_OK) return status;
-    if (length == 2) return record_visibility(document, ctx, api, list);
+    if (length == 2) return record_named_update(document, ctx, api, list);
     if (length != 14 && length != 15) return NP_E_TYPE;
     for (uint32_t i = 0; i < length; i++) {
         status = api->at(ctx, list, i + 1, &fields[i]);
@@ -400,6 +414,10 @@ static np_status NP_CALL record_node(np_context *ctx, const np_api_v1 *api, cons
     if (document->visibility[id]) {
         node.visible = document->visibility[id] - 1;
         node.visible_set = true;
+    }
+    if (document->tab_selection[id]) {
+        node.value = document->tab_selection[id] - 1;
+        node.value_set = true;
     }
     if (document->input_override && document->input_node == id &&
         !node.value_set) node.value = document->input_value;
@@ -1148,6 +1166,7 @@ static nui_status evaluate(nui_document *document, uint32_t event)
     document->repaint = false;
     memset(document->clear, 0, sizeof(document->clear));
     memset(document->visibility, 0, sizeof(document->visibility));
+    memset(document->tab_selection, 0, sizeof(document->tab_selection));
     memset(document->write_title, 0, sizeof(document->write_title));
     nui_document_diagnostic *diag = &document->diagnostic;
     nopen_embed_stats_t stats;
