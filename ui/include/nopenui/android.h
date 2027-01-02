@@ -18,6 +18,15 @@ VkResult nui_android_surface(nui_android *, ANativeWindow *, uint32_t width, uin
 /* Returns how long to wait for the next frame. UINT32_MAX means wait for input. */
 VkResult nui_android_frame(nui_android *, uint64_t monotonic_ms, uint32_t *delay_ms);
 
+enum { NUI_ANDROID_FRAME_ACTIVE = 1u, NUI_ANDROID_FRAME_RETRY = 2u };
+typedef struct {
+    uint32_t flags;
+    uint32_t wake_ms; /* Deadline for document timers. UINT32_MAX means none. */
+} nui_android_frame_state;
+
+/* A vsync-paced frame. GPU backpressure is retried on a later vsync. */
+VkResult nui_android_frame_v2(nui_android *, uint64_t frame_time_ns, nui_android_frame_state *);
+
 #ifdef __cplusplus
 }
 #endif

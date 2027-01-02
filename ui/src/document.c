@@ -69,7 +69,7 @@ struct nui_document {
     int32_t input_value;
     nui_handle restore_focus;
     uint32_t event, count, next_count, addition_count;
-    bool repaint;
+    bool repaint, mask_passwords;
     char error[512];
     nui_document_diagnostic diagnostic;
     uint64_t step_limit;
@@ -580,11 +580,11 @@ static const np_module_v1 module = {
     sizeof(np_module_v1), 1, 1, sizeof(exports) / sizeof(exports[0]), manifest, sizeof(manifest), exports
 };
 
-static nui_status decorate(nui_context *ui, nui_handle control, const description *props)
+static nui_status decorate(nui_context *ui, nui_handle control, const description *props, bool mask_passwords)
 {
     uint32_t flags = NUI_TEXT_FIT | (props->visible ? 0u : NUI_HIDDEN);
     nui_appearance style = {.version = NUI_MODERN_VERSION, .flags = flags};
-    if (props->option[DISABLED]) style.flags |= NUI_DISABLED;
+    if (props->option[DISABLED] || (mask_passwords && props->kind == REVEAL)) style.flags |= NUI_DISABLED;
     if (props->kind == PASSWORD) style.flags |= NUI_MASK_TEXT;
     if (props->kind == CHECKBOX) style.flags |= NUI_CHECK_MARK | NUI_TEXT_START;
     if (props->kind == BUTTON || props->kind == SELECT || field_action(props->kind)) {
@@ -1210,7 +1210,7 @@ static nui_status evaluate(nui_document *document, uint32_t event)
         bool visibility = next->visible != old->visible;
         bool options = memcmp(next->option, old->option, sizeof(next->option)) != 0;
         if (first || visibility || options || next->effect != old->effect) {
-            status = decorate(document->ui, node->control, next);
+            status = decorate(document->ui, node->control, next, document->mask_passwords);
             if (status != NUI_OK) return status;
         }
         if (node->backdrop && (first || visibility)) {
@@ -1493,6 +1493,7 @@ static void wipe_text(char *text, size_t length)
 static nui_status input_action(nui_document *document, uint32_t id)
 {
     component *action = &document->nodes[id];
+    if (action->props.kind == REVEAL && document->mask_passwords) return NUI_OK;
     component *field = &document->nodes[action->props.parent];
     nui_context *ui = document->ui;
     nui_status status = nui_focus_control(ui, field->control);
@@ -1628,6 +1629,28 @@ void nui_document_set_clipboard(nui_document *document, nui_document_clipboard r
     if (!document) return;
     document->clipboard = reader;
     document->clipboard_context = context;
+}
+
+nui_status nui_document_keep_passwords_masked(nui_document *document)
+{
+    if (!document) return NUI_INVALID;
+    document->mask_passwords = true;
+    nui_context *ui = document->ui;
+    for (uint32_t i = 1; i <= document->count; ++i) {
+        component *node = &document->nodes[i];
+        if (node->props.kind != PASSWORD && node->props.kind != REVEAL) continue;
+        const uint32_t slot = nui_slot(ui, node->control);
+        nui_appearance appearance = ui->nodes[slot].modern;
+        appearance.flags |= node->props.kind == PASSWORD ? NUI_MASK_TEXT : NUI_DISABLED;
+        nui_status status = nui_set_appearance(ui, node->control, &appearance);
+        if (status != NUI_OK) return status;
+        node->revealed = false;
+        if (node->props.kind == REVEAL) {
+            status = nui_set_icon_v1(ui, node->control, NUI_PATH_ICON_EYE);
+            if (status != NUI_OK) return status;
+        }
+    }
+    return NUI_OK;
 }
 
 size_t nui_document_controls(nui_document *document, nui_document_control *out, size_t capacity)

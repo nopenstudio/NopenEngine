@@ -53,6 +53,8 @@ nui_status nui_document_step_limit(nui_document *, uint64_t limit);
 /* Clipboard reads are performed only in response to a Paste action. */
 typedef size_t (*nui_document_clipboard)(void *context, char *bytes, size_t capacity);
 void nui_document_set_clipboard(nui_document *, nui_document_clipboard, void *context);
+/* Keep secret fields masked in hosts that allow screen capture. One-way per document. */
+nui_status nui_document_keep_passwords_masked(nui_document *);
 enum { NUI_IME_DONE, NUI_IME_SEARCH, NUI_IME_SEND };
 
 /* A rendered control's accessible name and state. No field values are exported. */
