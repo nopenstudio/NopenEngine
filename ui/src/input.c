@@ -2,6 +2,7 @@
 #include "utf8.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 
 void nui_event_push(nui_context *ui, nui_event_kind kind, uint32_t source)
@@ -261,8 +262,10 @@ static nui_status pointer_input(nui_context *ui, const nui_input *input)
         if (ui->drag_scroll && ui->drag_started && ui->now - ui->drag_epoch < 90)
             nui_scroll_impulse(ui, ui->drag_scroll, ui->drag_velocity * 90);
         ui->drag_scroll = ui->drag_started = 0;
-        if (click)
+        if (click) {
+            if (ui->nodes[ui->nodes[index].parent].kind == NUI_TABS) nui_focus(ui, 0);
             return activate(ui, index);
+        }
     }
     return NUI_OK;
 }
@@ -330,6 +333,19 @@ static nui_status keyboard(nui_context *ui, const nui_input *input)
     if (input->key == NUI_KEY_TAB)
         return tab(ui, input->modifiers);
     nui_node *node = &ui->nodes[ui->focus];
+    if (ui->nodes[node->parent].kind == NUI_TABS &&
+        (input->key == NUI_KEY_LEFT || input->key == NUI_KEY_RIGHT)) {
+        const uint32_t parent = node->parent;
+        const bool right = input->key == NUI_KEY_RIGHT;
+        uint32_t target = ui->focus;
+        do {
+            target = right ? ui->nodes[target].next : ui->nodes[target].prev;
+            if (!target) target = right ? ui->nodes[parent].first : ui->nodes[parent].last;
+            if (target == ui->focus) return NUI_OK;
+        } while (!in_scope(ui, target, nui_scope_slot(ui)));
+        const nui_status status = nui_focus_control(ui, ui->nodes[target].id);
+        return status == NUI_OK ? activate(ui, target) : status;
+    }
     if (node->kind == NUI_SLIDER &&
         (input->key == NUI_KEY_LEFT || input->key == NUI_KEY_RIGHT ||
          input->key == NUI_KEY_HOME || input->key == NUI_KEY_END)) {

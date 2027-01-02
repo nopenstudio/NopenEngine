@@ -34,6 +34,42 @@ uint32_t nui_document_animate(nui_document *, uint64_t monotonic_ms);
 uint32_t nui_document_wake_ms(const nui_document *);
 const char *nui_document_error(const nui_document *);
 
+/* Development telemetry excludes field text and arbitrary runtime messages.
+ * code is a static string. A zero source line indicates an absent source map. */
+typedef struct {
+    char module[97];
+    const char *code;
+    uint64_t steps, step_limit, elapsed_ns, peak_heap_bytes;
+    uint32_t event, component, source_line, visible_nodes, total_nodes, peak_frames;
+    int runtime_status;
+} nui_document_diagnostic;
+enum {
+    NUI_DOCUMENT_OPEN, NUI_DOCUMENT_CLICK, NUI_DOCUMENT_CHANGE, NUI_DOCUMENT_SUBMIT
+};
+bool nui_document_last_diagnostic(const nui_document *, nui_document_diagnostic *out);
+/* Per-document development/test override. Zero restores the standard limit. */
+nui_status nui_document_step_limit(nui_document *, uint64_t limit);
+
+/* Clipboard reads are performed only in response to a Paste action. */
+typedef size_t (*nui_document_clipboard)(void *context, char *bytes, size_t capacity);
+void nui_document_set_clipboard(nui_document *, nui_document_clipboard, void *context);
+enum { NUI_IME_DONE, NUI_IME_SEARCH, NUI_IME_SEND };
+
+/* A rendered control's accessible name and state. No field values are exported. */
+typedef struct {
+    uint32_t id, kind, ime;
+    bool selected, focused, password;
+    nui_rect bounds;
+    char name[NUI_ACCESS_LABEL_LIMIT + 1];
+} nui_document_control;
+size_t nui_document_controls(nui_document *, nui_document_control *out, size_t capacity);
+nui_status nui_document_activate(nui_document *, uint32_t id);
+uint32_t nui_document_focused_field(const nui_document *, bool *password, uint32_t *ime);
+nui_status nui_document_edit(nui_document *, uint32_t field, const char *, uint32_t bytes,
+                             uint32_t anchor, uint32_t caret);
+nui_status nui_document_field_text(const nui_document *, uint32_t field, char *, uint32_t capacity,
+                                   uint32_t *bytes, uint32_t *anchor, uint32_t *caret);
+
 #ifdef __cplusplus
 }
 #endif

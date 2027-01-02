@@ -1,0 +1,62 @@
+Fiil oluştur olay seç: { Köprü'deki olay tut. }
+Fiil oluştur yazı al: Yazı Alan { Alan >> Köprü'deki adlı girdi tut. }
+Fiil oluştur satır ekle: Yazı Alan, Yazı Satır Metni { Alan, Satır Metni >> Köprü'deki adlı ekle. }
+Fiil oluştur alanı temizle: Yazı Alan { Alan >> Köprü'deki adlı temizle. }
+Fiil oluştur alanı aç: Yazı Alan { [Alan, 1] >> Köprü'deki düğüm. }
+Fiil oluştur alanı kapat: Yazı Alan { [Alan, 0] >> Köprü'deki düğüm. }
+
+Fiil oluştur alan metni yaz: Yazı Alan, Yazı İleti { [Alan, İleti] >> Köprü'deki düğüm. }
+Fiil oluştur sekmeyi seç: Yazı Alan, Tam Seçim { [Alan, [Seçim]] >> Köprü'deki düğüm. }
+
+Nesne oluştur Bileşen: {
+    Sıra: 0.
+    Tür: 0.
+    Genişlik: 0.
+    Yükseklik: 0.
+    Ölçü: 0.
+    Başlık: "".
+    Simge: "".
+    Ara: -1.
+    Kenar: -1.
+    Renkler: [].
+    Yeni Ölçü: 0.
+    Yeni Başlık: 0.
+
+    Fiil oluştur eşle: Tam Kimlik {
+        Sıra: Kimlik.
+        Yeni Ölçü: 0.
+        Yeni Başlık: 0.
+    }
+    Fiil oluştur sahnele: Tam Üst, Tam Olaylar, Yazı Ad {
+        [Sıra, Üst, Tür, 0, Genişlik, Yükseklik, 0, 1, Olaylar, Ölçü, Başlık, Ad, [],
+         [0, 0, 0, 0, 0, Yeni Ölçü, Yeni Başlık],
+         [Simge, Ara, Kenar, 0, 0, 0, 100, 1, 0, 0, 0, 0,
+          [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0, 0, Renkler]] >> Köprü'deki düğüm.
+    }
+    Fiil oluştur metin: Yazı İleti { Başlık: İleti. Yeni Başlık: 1. }
+    Fiil oluştur yer tutucu: Yazı İleti { Başlık: İleti. Yeni Başlık: 1. }
+    Fiil oluştur ikon: Yazı Ad { Simge: Ad. }
+    Fiil oluştur değer: Tam Değer { Ölçü: Değer. Yeni Ölçü: 1. }
+    Fiil oluştur yükselt: Tam Boy { Yükseklik: Boy. }
+    Fiil oluştur genişlet: Tam En { Genişlik: En. }
+    Fiil oluştur boşluk: Tam Uzaklık { Ara: Uzaklık. }
+    Fiil oluştur iç boşluk: Tam Uzaklık { Kenar: Uzaklık. }
+    Fiil oluştur renk düzeni: Liste Palet { Renkler: Palet. }
+}
+
+Bileşen oluştur Pencere: { Tür: 1. }
+Bileşen oluştur Kart: { Tür: 2. }
+Bileşen oluştur Düğme: { Tür: 4. }
+Bileşen oluştur Satır Listesi: { Tür: 5. }
+Bileşen oluştur Metin: { Tür: 7. }
+Bileşen oluştur Sekme: { Tür: 9. }
+Bileşen oluştur Satır: { Tür: 12. }
+Bileşen oluştur Sütun: { Tür: 13. }
+Bileşen oluştur Kaydırılabilir Liste: { Tür: 18. }
+Bileşen oluştur Metin Girişi: { Tür: 19. }
+Bileşen oluştur Şifre Girişi: { Tür: 20. }
+Bileşen oluştur İkon: { Tür: 26. }
+Bileşen oluştur Sekme Paneli: { Tür: 34. }
+Bileşen oluştur Alan Eylemi: { Tür: 35. }
+Alan Eylemi oluştur Yapıştırma Eylemi: { Tür: 36. Başlık: "Yapıştır". }
+Alan Eylemi oluştur Parola Gözü: { Tür: 37. Başlık: "Parolayı göster". }

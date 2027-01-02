@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nopenstudio/NopenScript
-          ref: 4f4545c9e21d5c29c31b86c5668bd8926a364039
+          ref: 11fdcac432e5b93478ae3cdc284b3f1831d41766
           path: toolchain/NopenScript
       - uses: actions/setup-dotnet@v4
         with:
@@ -35,7 +35,7 @@ jobs:
         run: python3 scripts/ns-style-check.py --self-test
       - name: Run UI, Runtime and template applications
         run: |
-          make -j2 NOPEN_SCRIPT=toolchain/NopenScript test test-modern test-runtime test-templates test-readback test-icons test-frame
+          make -j2 NOPEN_SCRIPT=toolchain/NopenScript test test-modern test-runtime test-templates test-readback test-icons test-frame arayuz-mobile
           make -j2 NOPEN_SCRIPT=toolchain/NopenScript preview showcase
       - name: Run ASan, UBSan and leak checks
         env:
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nopenstudio/NopenScript
-          ref: 4f4545c9e21d5c29c31b86c5668bd8926a364039
+          ref: 11fdcac432e5b93478ae3cdc284b3f1831d41766
           path: toolchain/NopenScript
       - uses: actions/checkout@v4
         with:
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nopenstudio/NopenScript
-          ref: 4f4545c9e21d5c29c31b86c5668bd8926a364039
+          ref: 11fdcac432e5b93478ae3cdc284b3f1831d41766
           path: toolchain/NopenScript
       - uses: actions/checkout@v4
         with:
